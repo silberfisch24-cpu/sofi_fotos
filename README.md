@@ -71,6 +71,16 @@ und rechnet dieselben Schritte mit den Original-CR3s in 6984 × 4660 px. Die Anl
 den Farbquerfehler aus dem Objektivprofil (Lensfun oder Adobe-LCP). Den Farbversatz durch die Atmosphäre
 (die Sonne stand 6° hoch) misst es am Mondrand, beides vor dem Demosaicing.
 
+**Neu in v2.10**: Objektivprofil und Farbversatz auch im Tool (Schalter „Objektivprofil“ und „Farbversatz“ im
+Bereich Fusion, beide an). Das Objektiv steht in den RAW-Daten; die Vignettierung und der Farbquerfehler kommen
+aus dem eingebauten Lensfun-Auszug (EF 70-300mm f/4-5.6L IS USM) oder aus einer Adobe-LCP-Datei, die man zusammen
+mit den Bildern ins Fenster zieht (Lightroom: `C:\ProgramData\Adobe\CameraRaw\LensProfiles\1.0`). Rot und Blau
+werden auf die Mitte der Bayer-Blöcke gelegt, und der Versatz durch die Atmosphäre wird am Mondrand gemessen.
+Gerechnet wird wie im Skript, nur in der Arbeitsauflösung: In „RAW halbe Größe“ stimmt der gemessene Versatz an
+beiden Testserien auf ≤ 0,06 px mit dem Skript überein, bei 1400 px Arbeitsbreite nur auf 0,2–0,5 px (ein
+Arbeitspixel sind dort 5 Sensorpixel). Das Skript misst den Versatz ohnehin selbst. Ohne Haken bei beiden
+Schaltern rechnet das Tool wie v2.9. Rot/Blau auf die Blockmitte legen geschieht, sobald einer an ist.
+
 **Neu in v2.9**: Tageslicht ist jetzt der Standard-Weißabgleich. Die radiale Verstärkung wird zwischen den
 Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Auflösung Ringe ergab.
 
@@ -81,6 +91,9 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
   (braucht Node und `npm i playwright`; ohne GPU rechnet Chromium per SwiftShader).
   Geprüft werden Ausrichtung < 0,1 px, Mond < 0,1 px, Belichtungsfaktoren < 1 %, CPU = GPU
   und der Fallback bei überbelichteten Pixeln.
+- Objektivkorrektur: `node tests/tool_objektiv.js` (Server wie oben). Profil gleich `objektiv.py` (Lensfun, LCP mit
+  versetzter optischer Mitte), Photosite-Lage aus LibRaw `filters`/`flip`, synthetische Mondkante mit verschobenem
+  Rot/Blau: gemessen und korrigiert auf ≤ 0,08 Arbeitspixel.
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 
@@ -97,4 +110,6 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
 | `referenzbild` | Index des Referenzbilds (nach Belichtung sortiert) |
 | `parameter` | `lo`, `hi`, `k`, `d0`, `d1`, `ev`, `bp`, `ks`, `gam`, `alpha`, `sat` … |
 | `bilder[]` | je Bild: `datei`, `t`, `evc`, `belichtungGemessen`, `zoneA`, `zoneB`, `dx`, `dy` |
-| `serien[]` | je Serie: `dateien`, `verwendet`, `drehungGrad`, `versatz`, `helligkeit`, `mond` |
+| `serien[]` | je Serie: `dateien`, `verwendet`, `drehungGrad`, `versatz`, `helligkeit`, `mond`, `farbversatz` |
+| `objektiv` | `an`, `objektiv`, `brennweite`, `blende`, `pixelMm`, `quelle` (Lensfun/LCP), `vignettierung`, `farbquerfehler`, `blockmitte`, `farbversatz` (bearbeitete Serie) |
+| `…farbversatz` | `R`, `B` = Versatz Rot bzw. Blau gegen Grün in Pixeln voller Auflösung, `sR`, `sB` Standardfehler, `angewandt`, `richtungGrad`, `kleineAchseGrad`, `abweichungGrad` |

@@ -117,7 +117,7 @@ a.dl{color:var(--accent)}
   <aside id="left" class="side">
     <details class="pn" data-k="datei" open><summary>Datei / Serien</summary><div class="pb">
       <div class="row"><button class="btn primary" id="pick" title="RAW-, TIFF- oder JPEG-Dateien öffnen">Öffnen…</button><button class="btn" id="demo" title="Eine künstliche Belichtungsreihe">Demo</button><button class="btn" id="demo3" title="Drei künstliche Serien, eine mit Diamantring">Demo ×3</button></div>
-      <input type="file" id="file" multiple hidden accept=".cr3,.cr2,.crw,.dng,.arw,.nef,.nrw,.orf,.raf,.rw2,.pef,.srw,.png,.jpg,.jpeg,.webp,.tif,.tiff">
+      <input type="file" id="file" multiple hidden accept=".cr3,.cr2,.crw,.dng,.arw,.nef,.nrw,.orf,.raf,.rw2,.pef,.srw,.png,.jpg,.jpeg,.webp,.tif,.tiff,.lcp">
       <div class="kv"><label for="work">Arbeitsauflösung</label><select id="work"><option value="1000">1000 px</option><option value="1400" selected>1400 px</option><option value="1800">1800 px</option><option value="2400">2400 px</option><option value="3200">3200 px</option><option value="99999">RAW halbe Größe</option></select></div>
       <div class="kv"><label for="perser">Bilder je Serie</label><input type="number" id="perser" value="7" min="1" max="20" step="1"></div>
       <div class="kv"><label for="curve" title="Tonkurve von TIFF/PNG/JPEG">Kurve TIFF/JPEG</label><select id="curve"><option value="auto" selected>automatisch</option><option value="srgb">sRGB</option><option value="g22">Gamma 2,2</option><option value="g18">Gamma 1,8</option><option value="linear">linear</option></select></div>
@@ -171,6 +171,9 @@ a.dl{color:var(--accent)}
     </div></details>
     <details class="pn" data-k="mond" open><summary>Mond</summary><div class="pb">
       <div class="row"><button class="btn" id="fitmoon">Mond suchen</button><button class="btn" id="clickmoon">Mitte anklicken</button></div>
+      <div class="row"><label title="Vignettierung und Farbquerfehler aus dem Objektivprofil (Lensfun, oder eine Adobe-LCP-Datei mit den Bildern hineinziehen); Rot/Blau auf die Mitte der Bayer-Blöcke"><input type="checkbox" id="objkorr" checked> Objektivprofil</label>
+        <label title="Versatz von Rot und Blau gegen Grün am Mondrand messen und korrigieren (atmosphärische Dispersion bei tiefem Sonnenstand)"><input type="checkbox" id="dispkorr" checked> Farbversatz</label></div>
+      <p class="hint" id="objinfo"></p>
       <div class="row"><label title="Erlaubt eine leicht elliptische Mondscheibe; bei tiefem Sonnenstand staucht die Refraktion das Bild senkrecht"><input type="checkbox" id="ellipse" checked> Abplattung zulassen</label></div>
       <div id="sl-moon"></div>
     </div></details>
