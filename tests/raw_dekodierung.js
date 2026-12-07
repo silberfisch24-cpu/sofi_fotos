@@ -1,5 +1,7 @@
 // Gibt die vom Tool (LibRaw-WASM) dekodierten Rohwerte einer RAW-Datei als JSON aus: Mittelwert und Stichprobenpixel.
 // Wird von tests/raw_linear_check.py aufgerufen und dort mit rawpy (LibRaw, gamma=(1,1)) verglichen.
+// Achtung: nutzt die globalen Funktionen/Konstanten der Tool-Seite (createLib, RAW_OPTS). Wer app.js
+// modularisiert, muss sie hier weiter erreichbar machen, sonst schlägt der Test fehl.
 // Aufruf: node tests/raw_dekodierung.js <URL der Tool-Seite> <URL der RAW-Datei, gleiche Herkunft>
 const {chromium}=require('playwright');
 (async()=>{

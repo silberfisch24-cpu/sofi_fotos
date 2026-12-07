@@ -54,9 +54,10 @@ TIFF/PNG, in dem das JSON steckt) auf die Original-RAWs an, in voller Sensoraufl
 | `--kein-linear` | kein 32-Bit-TIFF schreiben |
 | `--reg-robust 0.3` | Serien-Registrierung mit abgeschnittenen Quadraten (experimentell, Standard aus) |
 
-Zeitbedarf: 2 Serien à 7 CR3 in voller Auflösung brauchen etwa 31 s auf 4 Kernen. Speicher pro Serie
-etwa 7 × 6984 × 4660 × 3 × 4 Byte ≈ 2,7 GB. Die Serien liegen als Memmap im Cache-Ordner,
-also reichen 32 GB RAM auch für alle Serien.
+Zeitbedarf: 2 Serien à 7 CR3 in voller Auflösung brauchen etwa 1 min auf 4 Kernen. Die ausgerichteten
+Bilder einer Serie haben 5 Kanäle (RGB, Sättigung, Clip), also 7 × 6984 × 4660 × 5 × 4 Byte ≈ 4,6 GB;
+beim Dekodieren kommen kurzzeitig die Kamera-Rohbilder dazu. Fertige Serien liegen als Memmap im
+Cache-Ordner, darum reichen 32 GB RAM auch für alle Serien.
 
 ## Was in voller Auflösung neu gemessen wird
 
@@ -84,6 +85,14 @@ optional `--flat-dark` (Darks oder Bias mit gleicher Belichtung) wird jedes Bild
 geteilt. Das Flat wird mit σ = 4 px geglättet und pro Kanal auf den Median der Bildmitte normiert.
 Clipping wird vor der Division erkannt, damit gesättigte Pixel sicher als gesättigt gelten.
 
+## Sättigung
+
+Gesättigt ist ein Pixel, wenn sein größter Rohkanal ≥ 98,5 % des Weißpunkts liegt. Seit Version 1.1 wird
+das zusätzlich direkt an den Photosites geprüft (`raw_image_visible`). In voller Auflösung wird diese Maske
+um 2 px erweitert, weil AHD die Nachbarn gesättigter Photosites aus geclippten Werten interpoliert. Die liegen dann
+zu niedrig und würden sonst als gültig gelten. Bei IMG_9386 (1/4 s) steigt die Zahl der als gesättigt markierten
+Pixel dadurch von 27 841 auf 36 868.
+
 ## Abweichungen vom Tool (bewusst)
 
 - **Glättung vor der Serien-Registrierung (σ = F).** In voller Auflösung bevorzugt die Varianz-Kostenfunktion
@@ -101,4 +110,4 @@ Clipping wird vor der Division erkannt, damit gesättigte Pixel sicher als gesä
 |------|--------|----------|
 | rawpy-Pipeline linear, Weißpunkt | `python tests/rawpy_linear_check.py IMG_9380.CR3` | 90D: Abweichung ≤ 1 Digit (voll), ≤ 1,5 Digit (halb), Achsenabschnitt ≤ 1 Digit; alle 17544 gesättigten Rohpixel als Clip markiert |
 | Synthetische Regression | `python tests/regression_synthetik.py [Arbeitsordner]` | 3 Serien, Drehung 0/0,6/1,2°, Streulicht in Serie 3; Versätze ≤ 0,18 px, Mond ≤ 0,04 px, Belichtung ≤ 0,7 %, Registrierung ≤ 0,21 px, Serie 3 ausgelassen |
-| Tool gegen Skript | `python tests/vergleich_tool.py <tool-HDR> <skript_linear32.tif> <parameter.json>` | echte CR3 (2 Serien), median. Abweichung: Rand 0,39 %, innere Korona 0,35 %, mittlere 0,42 %, äußere 0,64 % |
+| Tool gegen Skript | `python tests/vergleich_tool.py <tool-HDR> <skript_linear32.tif> <parameter.json>` | echte CR3 (2 Serien, Skript voll, Tool 1400 px), mediane Abweichung der Helligkeit: Rand 0,75 %, innere Korona 0,46 %, mittlere 0,58 %, äußere 0,95 %; Farbe log(R/G), log(B/G) je ≤ 0,16 % |

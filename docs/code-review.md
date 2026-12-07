@@ -73,6 +73,9 @@ Einstellungen aus v2.7 (Belichtung, Kompression, Radialausgleich) passen deshalb
   das Koronaprofil.
 - **Serien-Registrierung in voller Auflösung**: vorher mit σ = F glätten, sonst wird die
   Varianz-Kosten an Halbpixel-Lagen verfälscht (synthetisch 1,1 px statt ≤ 0,21 px Fehler).
+- QA-Hinweise zu PR 3, erledigt in Skript 1.1 / Tool 2.9.1: Sättigungsmaske aus den Photosites (+2 px),
+  Farbvergleich Tool gegen Skript, Speicherangabe, `autoEV` mit interpolierter Gain-Tabelle,
+  Kopfkommentar in `tests/raw_dekodierung.js`.
 - Messwerte und Tests stehen in [vollaufloesung/README.md](../vollaufloesung/README.md).
 
 ## Offene Punkte (Stand 07.12.2026)

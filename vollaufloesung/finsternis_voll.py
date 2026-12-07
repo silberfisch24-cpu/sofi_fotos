@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.0'
+VERSION = '1.1'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)
@@ -100,17 +100,20 @@ def decode(path, half, demosaic, flat=None):
 
     Rückgabe: cam (H, W, 3) float32 in 0…1 (Rohkanäle nach Demosaicing, Weißpunkt = 1),
     mx = größter Rohkanal je Pixel (für die Sättigungsgewichte), clip = 255 wo mx ≥ CLIP.
-    Clipping wird VOR Flat-Division, Weißabgleich und Matrix bestimmt (Rohsättigung).
+    Clipping wird VOR Flat-Division, Weißabgleich und Matrix bestimmt (Rohsättigung), bei RAW zusätzlich
+    aus den Photosites selbst (raw_clip_mask), damit interpolierte Nachbarn nicht als ungesättigt gelten.
     flat: optional (H, W, 3), auf 1 normiert; cam wird dadurch geteilt (Vignettierung)."""
     name = os.path.basename(path)
     if RAWX.search(name):
         import rawpy
         with rawpy.imread(path) as r:
+            sat = raw_saturated(r)  # vor postprocess lesen: half_size verkleinert die Rohdaten im Objekt
             img = r.postprocess(half_size=half, output_bps=16, gamma=(1, 1), no_auto_bright=True,
                                 use_camera_wb=False, use_auto_wb=False, user_wb=[1, 1, 1, 1],
                                 output_color=rawpy.ColorSpace.raw, highlight_mode=rawpy.HighlightMode.Clip,
                                 adjust_maximum_thr=0.0,  # fester Weißpunkt (wie Tool v2.7), nicht pro Bild
                                 demosaic_algorithm=getattr(rawpy.DemosaicAlgorithm, demosaic))
+            rawclip = raw_clip_mask(sat, r.sizes.flip, img.shape[:2], half)
             cm = np.array(r.color_matrix, dtype=np.float64)[:3, :3]
             def norm(a):
                 a = list(a)
@@ -138,16 +141,58 @@ def decode(path, half, demosaic, flat=None):
         else:
             cam = np.maximum(d.astype(np.float32), 0)
         color = None
+        rawclip = None
         meta = {'t': t_from_name(name), 'iso': 0.0, 'ap': 0.0, 'ts': 0.0}
     else:
         raise SystemExit(f'{name}: Format nicht unterstützt (RAW oder TIFF).')
     mx = cam.max(axis=2)
+    if rawclip is not None:
+        # Nachbarn gesättigter Photosites gelten auch als gesättigt (mx = 1 → hi-Rampe gibt Gewicht 0)
+        np.maximum(mx, rawclip.astype(np.float32), out=mx)
     clip = np.where(mx >= CLIP, 255, 0).astype(np.uint8)
     if flat is not None:
         if flat.shape != cam.shape:
             raise SystemExit(f'{name}: Flat hat eine andere Größe ({flat.shape[1]}×{flat.shape[0]}) als das Bild.')
         cam /= flat
     return {'name': name, 'cam': cam, 'mx': mx, 'clip': clip, 'color': color, 'meta': meta}
+
+
+def raw_saturated(r):
+    """Gesättigte Photosites: (roh − Schwarz) ≥ CLIP·(Weiß − Schwarz), gleiches Kriterium wie mx ≥ CLIP."""
+    v = r.raw_image_visible
+    bl = np.asarray(r.black_level_per_channel, dtype=np.float32)
+    if np.all(bl == bl[0]):
+        black = bl[0]
+    else:  # Bayer-Muster kacheln (raw_colors_visible liefert bei CR3 teils Indizes > 3)
+        pat = np.asarray(r.raw_pattern)
+        black = bl[np.clip(np.tile(pat, (v.shape[0] // pat.shape[0] + 1, v.shape[1] // pat.shape[1] + 1))[:v.shape[0], :v.shape[1]], 0, 3)]
+    return (v.astype(np.float32) - black) >= CLIP * (float(r.white_level) - black)
+
+
+def raw_clip_mask(sat, flip, shape, half):
+    """Sättigungsmaske direkt aus den Rohdaten (QA-Hinweis zu PR 3).
+
+    Beim Demosaicing (AHD) werden Nachbarn gesättigter Photosites aus geclippten Werten interpoliert:
+    Sie liegen dann zu niedrig, aber unter CLIP, und würden nicht als gesättigt erkannt. Deshalb Maske aus raw_saturated:
+    Volle Auflösung: Maske um 2 px dilatiert (Stützweite des Demosaicings). Halbe Größe: LibRaw fasst
+    jeden 2×2-Block ohne Interpolation zusammen, die Maske ist dann das Maximum des Blocks.
+    Rückgabe: bool-Array in Ausgabegröße oder None, wenn die Geometrie nicht passt (dann gilt nur mx)."""
+    from scipy import ndimage
+    if half:
+        h2, w2 = sat.shape[0] // 2, sat.shape[1] // 2
+        sat = sat[:h2 * 2, :w2 * 2].reshape(h2, 2, w2, 2).any(axis=(1, 3))
+    else:
+        sat = ndimage.binary_dilation(sat, structure=np.ones((5, 5), bool))
+    if flip == 3:
+        sat = sat[::-1, ::-1]
+    elif flip == 5:
+        sat = np.rot90(sat, 1)
+    elif flip == 6:
+        sat = np.rot90(sat, -1)
+    if sat.shape != tuple(shape):
+        log(f'Rohdaten-Sättigungsmaske passt nicht ({sat.shape} statt {tuple(shape)}), nur mx-Kriterium.')
+        return None
+    return np.ascontiguousarray(sat)
 
 
 def build_flat(files, dark_files, half, demosaic, threads):
