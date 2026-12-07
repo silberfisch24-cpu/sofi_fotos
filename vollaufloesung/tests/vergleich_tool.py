@@ -4,7 +4,9 @@
 Eingaben: das lineare HDR des Tools (32-Bit-TIFF „finsternis-fusion-linear.tif“ aus dem Tool-Export
 oder rohe float32-Datei <B>x<H>) und das lineare 32-Bit-TIFF des Skripts. Das Skript-Ergebnis wird
 per Flächenmittelung auf die Arbeitsauflösung des Tools verkleinert (wie resampleTo im Tool) und
-dann in Ringen um den Mond verglichen. Ausgabe: Median und 90-%-Quantil von |log(Skript/Tool)|.
+dann in Ringen um den Mond verglichen. Ausgabe: Median und 90-%-Quantil von |log(Skript/Tool)| der
+Luminanz, dazu der Median-Versatz der Farbe als log(R/G) und log(B/G) (Skript minus Tool). Der zeigt
+Unterschiede bei Weißabgleich, Farbmatrix oder Demosaicing, die in der Luminanz kaum auffallen.
 
 Aufruf: python vergleich_tool.py <tool_hdr> <skript_linear32.tif> <parameter.json> [--faktor F]
 """
@@ -64,7 +66,12 @@ def main():
         r = np.abs(np.log(ys[sel] / yt[sel]))
         bias = float(np.median(np.log(ys[sel] / yt[sel])))
         res[name] = (float(np.median(r)), float(np.quantile(r, 0.9)), bias, int(sel.sum()))
-        print(f'  {name:16s} |log| Median {res[name][0]:.4f}, 90 % {res[name][1]:.4f}, Versatz {bias:+.4f}  (n={res[name][3]})')
+        cs = sel & (T[..., 0] > 1e-6) & (T[..., 1] > 1e-6) & (T[..., 2] > 1e-6) & (Sd[..., 0] > 1e-6) & (Sd[..., 1] > 1e-6) & (Sd[..., 2] > 1e-6)
+        rg = float(np.median(np.log(Sd[cs, 0] / Sd[cs, 1]) - np.log(T[cs, 0] / T[cs, 1])))
+        bg = float(np.median(np.log(Sd[cs, 2] / Sd[cs, 1]) - np.log(T[cs, 2] / T[cs, 1])))
+        res[name] += (rg, bg)
+        print(f'  {name:16s} |log| Median {res[name][0]:.4f}, 90 % {res[name][1]:.4f}, Versatz {bias:+.4f}, '
+              f'Farbe log(R/G) {rg:+.4f}, log(B/G) {bg:+.4f}  (n={res[name][3]})')
     return res
 
 

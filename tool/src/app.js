@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.9';
+const VERSION='2.9.1';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -843,7 +843,9 @@ function autoEV(){
   for(let y=0;y<hd.h;y+=2)for(let x=0;x<hd.w;x+=2){
     const r=Math.hypot(x-cx,y-cy);if(r<1.15*R||r>2*R)continue;
     const o=(y*hd.w+x)*3,Y=0.2126*hd.rgb[o]+0.7152*hd.rgb[o+1]+0.0722*hd.rgb[o+2];
-    vals.push(Y*gl[Math.min(gl.length-1,(Math.hypot(x-scx,y-scy)/pr.bw)|0)]);
+    // Gain wie in toneRGB zwischen den Bin-Mitten linear interpoliert
+    const q=clamp(Math.hypot(x-scx,y-scy)/pr.bw-0.5,0,gl.length-1),b=q|0,u=q-b;
+    vals.push(Y*(gl[b]*(1-u)+gl[Math.min(gl.length-1,b+1)]*u));
   }
   if(!vals.length)return;vals.sort((a,b)=>a-b);
   const med=vals[vals.length>>1];if(!(med>0))return;
