@@ -1367,7 +1367,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.6';
+const VERSION='2.7';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -1413,6 +1413,11 @@ const CLIP=0.985;
 function b64u8(s){const b=atob(s),n=b.length,u=new Uint8Array(n);for(let i=0;i<n;i++)u[i]=b.charCodeAt(i);return u}
 let libCache=null;
 function createLib(){
+  /* Die LibRaw-WASM rechnet mit Threads (geteilter Speicher). Das erlaubt der Browser nur, wenn die Seite
+     „cross-origin isolated“ ist (Header COOP/COEP). Per Doppelklick (file://) geöffnet ist sie das nicht,
+     dann würde die Dekodierung stumm hängen bleiben. */
+  if(typeof SharedArrayBuffer==='undefined'||!self.crossOriginIsolated)
+    throw new Error('RAW-Dateien lassen sich hier nicht lesen: Die Seite ist nicht „cross-origin isolated“ (geteilter Speicher gesperrt). Tool über start-tool.bat bzw. „python scripts/serve.py“ öffnen. TIFF/JPEG/PNG gehen auch so.');
   if(!libCache){
     const wasm=b64u8(WASM_B64);
     const wsrc=new TextDecoder().decode(b64u8(WORKER_B64));
@@ -1441,8 +1446,10 @@ async function decodeRawParallel(files,onDone){
   return out;
 }
 /* RAW ohne Weißabgleich und ohne Farbmatrix: Clipping wird pro Rohkanal erkannt,
-   Weißabgleich und Matrix folgen danach gemeinsam für alle Bilder in Gleitkomma. */
-const RAW_OPTS={halfSize:true,outputBps:16,gamm:[1,1],noAutoBright:true,useCameraWb:false,useAutoWb:false,userMul:[1,1,1,1],outputColor:0,userQual:0,highlight:0};
+   Weißabgleich und Matrix folgen danach gemeinsam für alle Bilder in Gleitkomma.
+   adjustMaximumThr:0 hält den Weißpunkt fest auf dem Sättigungswert der Kamera; mit dem LibRaw-Standard 0,75
+   würde er pro Bild auf das hellste Pixel gesetzt, sobald dieses über 75 % liegt (Skalierung und Clip-Erkennung schwanken). */
+const RAW_OPTS={halfSize:true,outputBps:16,gamm:[1,1],noAutoBright:true,useCameraWb:false,useAutoWb:false,userMul:[1,1,1,1],outputColor:0,userQual:0,highlight:0,adjustMaximumThr:0};
 function normMul(a){
   if(!a||!(a[1]>0))return null;
   const r=[a[0]/a[1],1,a[2]/a[1]];
@@ -2052,19 +2059,23 @@ function mergeFrames(scale,combine){
   const out=new Float32Array(w*h*3),dom=new Uint8Array(w*h);
   const lo3=lo*3,hh=hi-0.15;
   const grp=(idx,p,res)=>{
-    let sw=0,sr=0,sg=0,sb=0,bd=0,bw=0,lv=-1,shortAll=idx[0];
+    /* lv: längste, sv: kürzeste Belichtung mit Gewicht > 0; over: ein Bild war im Pixel übersteuert (m ≥ hh) */
+    let sw=0,sr=0,sg=0,sb=0,bd=0,bw=0,lv=-1,sv=-1,over=false,shortAll=idx[0];
     const o=p*ST;
     for(let q=0;q<idx.length;q++){
       const i=idx[q],a=AL[i];
       if(ex[i]<ex[shortAll])shortAll=i;
       const wv=a[o+3];if(wv<=0)continue;
       if(lv<0||ex[i]>ex[lv])lv=i;
+      if(sv<0||ex[i]<ex[sv])sv=i;
       const r=a[o],g=a[o+1],b=a[o+2],m=a[o+4],y=0.2126*r+0.7152*g+0.0722*b;
+      if(m>=hh)over=true;
       const ww=sstep(lo,lo3,y)*(1-sstep(hh,hi,m))*wv*wk[i];
       if(ww>0){sw+=ww;const s=ww*invE[i];sr+=s*r;sg+=s*g;sb+=s*b;if(ww>bw){bw=ww;bd=i}}
     }
     if(sw>1e-12){res[0]=sr/sw;res[1]=sg/sw;res[2]=sb/sw;res[3]=bd}
-    else{const i=lv>=0?lv:shortAll,a=AL[i];res[0]=a[o]*invE[i];res[1]=a[o+1]*invE[i];res[2]=a[o+2]*invE[i];res[3]=i}
+    /* Kein Bild mit Gewicht: zu dunkel → längste Belichtung; übersteuert → kürzeste (sonst Faktor e_lang/e_kurz zu dunkel) */
+    else{const i=over?(sv>=0?sv:shortAll):(lv>=0?lv:shortAll),a=AL[i];res[0]=a[o]*invE[i];res[1]=a[o+1]*invE[i];res[2]=a[o+2]*invE[i];res[3]=i}
   };
   const md=moonMetric(1);
   const rA=new Float64Array(4),rB=new Float64Array(4);
@@ -2305,14 +2316,15 @@ async function computeSeries(){
   if(S.busy||S.series.length<2||!S.frames.length)return;
   if(!S.moon.ok){status('Erst den Mond der bearbeiteten Serie finden.',false);return}
   setBusy(true);
-  const save={frames:S.frames,ref:S.ref,moon:{...S.moon},hdr:S.hdr,prof:S.prof,msg:S.msg,viewFrame:S.viewFrame,useSeries:S.useSeries,calib:S.calib};
+  const save={frames:S.frames,ref:S.ref,moon:{...S.moon},moonInfo:S.moonInfo,hdr:S.hdr,prof:S.prof,msg:S.msg,viewFrame:S.viewFrame,useSeries:S.useSeries,calib:S.calib};
   const tpl=save.frames.map(f=>({zoneA:f.zoneA,zoneB:f.zoneB,evc:f.evc}));
+  const notes=[];
+  try{
+  /* innerhalb von try: wirft das Verschieben oder die Fusion, gibt finally die Oberfläche wieder frei */
   await ensureAlignedAsync();
   let refH=null;if(gpuUse()){try{refH=await gpuMerge(false)}catch(e){gpuFail(e)}}
   if(!refH)refH=mergeFrames(1,false);
   const refRgb=refH.rgb,refE=refH.emax;
-  const notes=[];
-  try{
     const todo=S.series.map((s,i)=>i).filter(i=>i!==S.cur&&S.series[i].use);
     const runOne=async(i,call)=>{
       const s=S.series[i];
@@ -2344,7 +2356,7 @@ async function computeSeries(){
     if(needLib)await withLib(body);else await body(null);
     checkGlare(refRgb,save.moon,notes);
   }finally{
-    Object.assign(S,{frames:save.frames,ref:save.ref,moon:save.moon,hdr:save.hdr,prof:save.prof,msg:save.msg,viewFrame:save.viewFrame,calib:save.calib});
+    Object.assign(S,{frames:save.frames,ref:save.ref,moon:save.moon,moonInfo:save.moonInfo,hdr:save.hdr,prof:save.prof,msg:save.msg,viewFrame:save.viewFrame,calib:save.calib});
     S.frames.forEach(f=>f.al||(f.dirty=true));
     setBusy(false);
   }
@@ -2590,20 +2602,22 @@ struct P{ W:u32,H:u32,n:u32,ns:u32,
 @group(0) @binding(4) var<storage,read_write> outRGB:array<f32>;
 @group(0) @binding(5) var<storage,read_write> outDom:array<u32>;
 fn grp(bit:u32,xy:vec2<i32>,sh:i32)->vec4<f32>{
-  var sw=0.0; var s=vec3<f32>(0.0); var bw=0.0; var bd=0; var lv=-1;
+  var sw=0.0; var s=vec3<f32>(0.0); var bw=0.0; var bd=0; var lv=-1; var sv=-1; var over=false;
   for(var i=0u;i<p.n;i++){
     let f=p.fr[i];
     if((u32(f.w)&bit)==0u){continue;}
     let wv=textureLoad(frW,xy,i,0).r;
     if(wv<=0.0){continue;}
     if(lv<0){lv=i32(i);} else if(f.z>p.fr[u32(lv)].z){lv=i32(i);}
+    if(sv<0){sv=i32(i);} else if(f.z<p.fr[u32(sv)].z){sv=i32(i);}
     let a=textureLoad(frA,xy,i,0);
+    if(a.a>=p.hh){over=true;}
     let y=0.2126*a.r+0.7152*a.g+0.0722*a.b;
     let ww=sstep(p.lo,p.lo3,y)*(1.0-sstep(p.hh,p.hi,a.a))*wv*f.y;
     if(ww>0.0){ sw+=ww; s+=(ww*f.x)*a.rgb; if(ww>bw){bw=ww;bd=i32(i);} }
   }
   if(sw>1e-12){ return vec4<f32>(s/sw,f32(bd)); }
-  var k=sh; if(lv>=0){k=lv;}
+  var k=sh; if(over){ if(sv>=0){k=sv;} } else if(lv>=0){k=lv;}
   let a=textureLoad(frA,xy,k,0);
   return vec4<f32>(a.rgb*p.fr[u32(k)].x,f32(k));
 }

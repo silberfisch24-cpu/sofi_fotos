@@ -4,7 +4,7 @@ Review vom 07.12.2026, ausführlicher Bericht als Claude-Dokument:
 <https://claude.ai/artifact/7PRikuvmMrnmak6nM8WVaP>
 
 Diese Datei fasst die Befunde zusammen und hält fest, was davon in der
-eingecheckten Version 2.6 (`tool/finsternis-fusion.html`) erledigt ist.
+eingecheckten Version (`tool/finsternis-fusion.html`, jetzt v2.7) erledigt ist.
 
 ## Hohe Priorität: Korrektheit
 
@@ -37,11 +37,21 @@ eingecheckten Version 2.6 (`tool/finsternis-fusion.html`) erledigt ist.
 | Keine Sperre bei laufender Arbeit | Erledigt (`setBusy`). |
 | Objekt-URLs nicht freigegeben | Erledigt. |
 | Volle Auflösung im Browser nicht machbar (≈ 3,6 GB für 7 Bilder) | Bleibt so: dafür das Skript in `vollaufloesung/`. |
-| **CR3 der 90D ungetestet** | **Offen.** Nur NEF/ARW getestet. LibRaw kann CR3 seit 0.20; ein Test mit einer echten Datei steht aus. |
+| CR3 der 90D ungetestet | Erledigt (v2.7): mit 14 echten CR3 getestet. Dabei gefunden: per Doppelklick (file://) blieb die RAW-Dekodierung stumm hängen, weil die LibRaw-WASM geteilten Speicher braucht. Jetzt klare Meldung und `start-tool.bat` / `scripts/serve.py`. |
+
+## QA-Review zu PR 1 (07.12.2026), erledigt in v2.7
+
+| Punkt | Änderung |
+|-------|----------|
+| Fallback bei Überbelichtung: hatte kein Bild Gewicht, nahm `grp` immer die längste Belichtung, auch wenn das Pixel übersteuert war (Faktor e_lang/e_kurz zu dunkel). | CPU und WGSL: übersteuert (m ≥ hi − 0,15) → kürzeste Belichtung, sonst längste. Regressionstest prüft beide Wege. |
+| LibRaw passte den Weißpunkt pro Bild an (`adjust_maximum_thr` Standard 0,75). | `adjustMaximumThr: 0` in `RAW_OPTS`. |
+| Quellen fehlten im Repo. | `tool/src/` + `scripts/build.py`; die gebaute HTML ist byte-genau reproduzierbar. |
+| Lizenzhinweise fehlten. | `THIRD_PARTY_LICENSES.md`. |
+| `computeSeries`: Fehler vor dem `try` sperrten die Oberfläche dauerhaft. | Verschieben und Referenz-Fusion liegen jetzt im `try`. |
+| (beim CR3-Test gefunden) Info-Feld zeigte nach „Serien berechnen“ den Mond der letzten Serie. | `moonInfo` wird mit gesichert und wiederhergestellt. |
 
 ## Offene Punkte (Stand 07.12.2026)
 
-- CR3 mit echten Dateien der 90D prüfen (Dekodierung, Belichtungszeit/ISO/Blende aus den Metadaten).
 - Echte GPU-Zeiten auf Christians PC (RTX 5070) stehen aus.
 - Ausrichtung und Mondsuche laufen single-thread.
 - Downloads im Artefakt-Rahmen werden je nach Umgebung blockiert; die lokal geöffnete HTML-Datei hat das Problem nicht.

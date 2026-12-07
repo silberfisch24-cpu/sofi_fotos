@@ -12,15 +12,29 @@ mehrere Serien à 7 Belichtungen über die Totalität.
 
 | Pfad | Was |
 |------|-----|
-| `tool/finsternis-fusion.html` | **Finsternis-Fusion v2.6**: interaktives Tool, eine einzige HTML-Datei ohne Internet-Abhängigkeit. |
+| `tool/finsternis-fusion.html` | **Finsternis-Fusion v2.7**: interaktives Tool, eine einzige HTML-Datei ohne Internet-Abhängigkeit (gebaut). |
+| `tool/src/` | Quellen des Tools: `app.js`, `head.html`, `vendor/` (pako, UTIF, LibRaw-WASM + Worker). |
+| `scripts/build.py` | Baut die HTML aus `tool/src/` (`--check` prüft, ob sie aktuell ist). |
+| `scripts/serve.py`, `start-tool.bat` | Startet das Tool lokal mit den Headern, die die RAW-Dekodierung braucht. |
+| `tests/tool_regression.js` | Regressionstest mit den eingebauten Beispieldaten (Ausrichtung, Mond, Belichtung, CPU = GPU). |
 | `docs/code-review.md` | Review-Befunde und was davon erledigt ist. |
+| `THIRD_PARTY_LICENSES.md` | Lizenzen der eingebetteten Bibliotheken. |
 | `docs/bilder/` | Screenshot des Layouts. |
 
 ## Finsternis-Fusion (Browser-Tool)
 
-`tool/finsternis-fusion.html` lokal in Chrome oder Edge öffnen (Doppelklick genügt)
-und die RAW-Dateien einer oder mehrerer Serien hineinziehen. Alles läuft lokal im
-Browser; LibRaw (WASM), UTIF und pako sind eingebettet.
+**Start: `start-tool.bat` doppelklicken** (oder `python scripts/serve.py`). Das öffnet
+`http://127.0.0.1:8765/finsternis-fusion.html` in Chrome oder Edge. Dann die RAW-Dateien einer
+oder mehrerer Serien hineinziehen. Alles läuft lokal; LibRaw (WASM), UTIF und pako sind eingebettet.
+
+Warum der kleine Server: Die LibRaw-WASM rechnet mit Threads und braucht dafür geteilten Speicher
+(`SharedArrayBuffer`). Den gibt der Browser nur frei, wenn die Seite mit den Headern
+`Cross-Origin-Opener-Policy: same-origin` und `Cross-Origin-Embedder-Policy: require-corp`
+kommt. Per Doppelklick auf die HTML (file://) fehlen sie; RAW-Dateien werden dann mit einer
+Fehlermeldung abgelehnt (bis v2.6 blieb die Dekodierung stumm hängen). TIFF, JPEG und PNG gehen auch so.
+
+Getestet mit CR3 der EOS 90D (zwei Serien à 7 Bilder, 1/250–1/4 s): Dekodierung,
+Belichtungsdaten, Ausrichtung, Mondfit (Abplattung 1,7 %) und Serien-Kombination laufen.
 
 ![Layout](docs/bilder/layout-v2.3.png)
 
@@ -49,9 +63,16 @@ Fusion und Entwicklung laufen per WebGPU auf der Grafikkarte (sonst auf dem Proz
 RAW-Dekodierung und Verschieben parallel in Web Workern. Gerechnet wird in einer
 Arbeitsauflösung (bis „RAW halbe Größe“).
 
-**Grenzen**: CR3 ist noch nicht mit echten Dateien getestet. Die volle Sensorauflösung
-ist im Browser nicht machbar; dafür ist ein Skript geplant, das die exportierten
-JSON-Parameter auf die Original-CR3s anwendet.
+**Grenzen**: Die volle Sensorauflösung ist im Browser nicht machbar; dafür ist ein Skript
+geplant, das die exportierten JSON-Parameter auf die Original-CR3s anwendet.
+
+## Entwicklung
+
+- Quellen in `tool/src/` ändern, dann `python scripts/build.py`; die gebaute HTML mit einchecken.
+- Test: `python scripts/serve.py --kein-browser` starten, dann `node tests/tool_regression.js`
+  (braucht Node und `npm i playwright`; ohne GPU rechnet Chromium per SwiftShader).
+  Geprüft werden Ausrichtung < 0,1 px, Mond < 0,1 px, Belichtungsfaktoren < 1 %, CPU = GPU
+  und der Fallback bei überbelichteten Pixeln.
 
 ## JSON-Parameter (Kurzreferenz)
 
