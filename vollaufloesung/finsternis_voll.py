@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.2'
+VERSION = '1.3'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)
@@ -118,7 +118,8 @@ def decode(path, half, demosaic, flat=None, korr=None, disp=None):
                                 output_color=rawpy.ColorSpace.raw, highlight_mode=rawpy.HighlightMode.Clip,
                                 adjust_maximum_thr=0.0,  # fester Weißpunkt (wie Tool v2.7), nicht pro Bild
                                 demosaic_algorithm=getattr(rawpy.DemosaicAlgorithm, demosaic))
-            rawclip = raw_clip_mask(sat, r.sizes.flip, img.shape[:2], half, cfa_ok)
+            flip = r.sizes.flip
+            rawclip = raw_clip_mask(sat, flip, img.shape[:2], half, cfa_ok)
             cm = np.array(r.color_matrix, dtype=np.float64)[:3, :3]
             def norm(a):
                 a = list(a)
@@ -160,7 +161,7 @@ def decode(path, half, demosaic, flat=None, korr=None, disp=None):
             raise SystemExit(f'{name}: Flat hat eine andere Größe ({flat.shape[1]}×{flat.shape[0]}) als das Bild.')
         cam /= flat
     if korr is not None and RAWX.search(name):
-        korr.vignettierung(cam, flat is not None)
+        korr.vignettierung(cam, flat is not None, flip)
     return {'name': name, 'cam': cam, 'mx': mx, 'clip': clip, 'color': color, 'meta': meta}
 
 
@@ -219,12 +220,13 @@ class ObjektivKorrektur:
         self.lock = threading.Lock()
         self.info = None
 
-    def modell(self, W, H, half):
+    def modell(self, W, H, half, flip=0):
+        """flip: LibRaw-Drehung des Bildes W×H (0 für Sensorkoordinaten der Bayer-Ebenen)."""
         import objektiv as O
         with self.lock:
-            key = (W, H, half)
+            key = (W, H, half, flip)
             if key not in self.cache:
-                pr = O.profil(self.exif, W, H, half, self.lcp, self.lensfun, self.quelle) if self.profil_an else None
+                pr = O.profil(self.exif, W, H, half, self.lcp, self.lensfun, self.quelle, flip) if self.profil_an else None
                 vm = O.vign_map(pr['vign'], W, H) if pr and pr['vign'] else None
                 self.cache[key] = (pr, vm)
                 if self.info is None and self.profil_an:
@@ -270,9 +272,9 @@ class ObjektivKorrektur:
             changed = True
         return changed
 
-    def vignettierung(self, cam, hat_flat):
+    def vignettierung(self, cam, hat_flat, flip=0):
         H, W, _ = cam.shape
-        pr, vm = self.modell(W, H, self.half)
+        pr, vm = self.modell(W, H, self.half, flip)
         if vm is not None and not hat_flat:
             cam /= vm[:, :, None]
 
@@ -1112,6 +1114,9 @@ def main():
     ap.add_argument('--lensfun', default=None, help='Lensfun-XML (statt des mitgelieferten Auszugs)')
     ap.add_argument('--farbversatz', choices=['auto', 'messen', 'aus'], default='auto',
                     help='Farbversatz Rot/Blau gegen Grün (atmosphärische Dispersion) am Mondrand messen und korrigieren')
+    ap.add_argument('--filter', choices=['json', 'aus', 'nrgf', 'fnrgf', 'hochpass'], default='json',
+                    help='Korona-Filter vor der Entwicklung (json = wie im Tool gewählt); das lineare 32-Bit-TIFF bleibt ungefiltert')
+    ap.add_argument('--filter-staerke', type=float, default=None, help='Stärke des Korona-Filters (0…1, Standard wie im Tool)')
     a = ap.parse_args()
 
     import numba
@@ -1282,20 +1287,39 @@ def main():
     sd = J.get('sonnenmitte') or {'dx': 0, 'dy': 0}
     sun = (moon['cx'] + sd['dx'] * F, moon['cy'] + sd['dy'] * F)
     bw = 1.5 * F
-    prof = compute_profile(hdr, moon, sun, bw, max(1, int(round(F / 2))))
+    import korona_filter as KF
+    # Im Tool-JSON flach unter parameter: filterArt, filterStaerke, filterOrdnung, filterDetail
+    filt = dict(KF.STANDARD)
+    for k, j in (('art', 'filterArt'), ('staerke', 'filterStaerke'), ('ordnung', 'filterOrdnung'), ('detail', 'filterDetail')):
+        if p.get(j) is not None:
+            filt[k] = p[j]
+    if a.filter != 'json':
+        filt['art'] = a.filter
+    if a.filter_staerke is not None:
+        filt['staerke'] = a.filter_staerke
+    dev = hdr
+    if filt['art'] != 'aus':
+        t_f = time.time()
+        dev = KF.korona_filter(hdr, moon, sun, filt, log)
+        log(f'  Korona-Filter {filt["art"].upper()} (Stärke {filt["staerke"]:g}'
+            + (f', Ordnung {filt["ordnung"]}' if filt['art'] == 'fnrgf' else '')
+            + (f', Detail {filt["detail"]:g}' if filt['art'] == 'hochpass' else '') + f'): {time.time() - t_f:.1f} s')
+    prot['koronaFilter'] = filt
+    prof = compute_profile(dev, moon, sun, bw, max(1, int(round(F / 2))))
     gl = gain_lut(prof, p['alpha'], moon['r'], bw)
     out16 = np.empty((H, W, 3), np.uint16)
     cx, cy, R, c, sn, iq = moon_args(moon)
-    K.tone(hdr, 2.0 ** p['ev'], p['bp'], p['ks'], p['gam'], p['sat'], gl, 1 / bw, sun[0], sun[1], cx, cy, R, a.mondkante,
+    K.tone(dev, 2.0 ** p['ev'], p['bp'], p['ks'], p['gam'], p['sat'], gl, 1 / bw, sun[0], sun[1], cx, cy, R, a.mondkante,
            black, c, sn, iq, out16)
 
     info = {'skript': f'finsternis_voll.py {VERSION}', 'aufloesung': [W, H], 'faktor': F, 'mond': {k: moon[k] for k in ('cx', 'cy', 'r', 'q', 'phi')},
-            'sonnenmitte': sun, 'serienGemittelt': [d['name'] for d in done], 'mittelung': comb_mode, 'tool': {k: J.get(k) for k in ('version', 'parameter', 'farbe')}}
+            'sonnenmitte': sun, 'serienGemittelt': [d['name'] for d in done], 'mittelung': comb_mode, 'koronaFilter': filt, 'tool': {k: J.get(k) for k in ('version', 'parameter', 'farbe')}}
     desc = json.dumps(info, ensure_ascii=True)
     base = os.path.join(out_dir, a.name)
     log(f'Schreibe {base}_16bit.tif …')
     write_tiff(base + '_16bit.tif', out16, desc)
     write_preview(base + '_vorschau.png', out16)
+    dev = None
     if not a.kein_linear:
         log(f'Schreibe {base}_linear32.tif …')
         write_tiff(base + '_linear32.tif', hdr, desc)

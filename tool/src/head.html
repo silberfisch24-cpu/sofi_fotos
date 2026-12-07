@@ -161,6 +161,9 @@ a.dl{color:var(--accent)}
     <details class="pn" data-k="entwicklung" open><summary>Entwicklung</summary><div class="pb">
       <div class="row"><button class="btn" id="autoev">Auto-Belichtung</button><label title="Mondscheibe schwarz maskieren"><input type="checkbox" id="black" checked> Mond schwarz</label></div>
       <div id="sl-tone"></div>
+      <div class="kv"><label for="filterart" title="Strukturfilter für die Korona, auf der linearen Fusion vor der Entwicklung, Ringe um die Sonnenmitte">Korona-Filter</label><select id="filterart"><option value="aus" selected>aus</option><option value="nrgf">NRGF</option><option value="fnrgf">FNRGF</option><option value="hochpass">Hochpass (Druckmüller)</option></select></div>
+      <div id="sl-filter"></div>
+      <p class="hint help">NRGF teilt jeden Ring um die Sonne durch seine Helligkeit und Streuung, dadurch ist die Korona überall gleich hell. FNRGF macht das zusätzlich abhängig vom Winkel (Ordnung = Feinheit) und hebt Strahlen besser hervor. Hochpass verstärkt feine Strukturen, jede Größe auf ihren örtlichen Kontrast normiert (Detail &gt; 1 verstärkt). Der Export „TIFF 32 lin.“ bleibt ungefiltert.</p>
     </div></details>
     <details class="pn" data-k="fusion" open><summary>Fusion</summary><div class="pb">
       <div id="sl-merge"></div>

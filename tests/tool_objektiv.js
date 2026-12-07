@@ -2,7 +2,8 @@
 // Aufruf:  python scripts/serve.py --kein-browser &   dann   node tests/tool_objektiv.js [URL]
 // 1. lensProfile mit dem eingebauten Lensfun-Auszug = objektiv.py profil(..., quelle='lensfun') (Sollwerte unten,
 //    erzeugt mit objektiv.py für 6984 × 4660 px, Pixelabstand 3,2005 µm).
-// 2. parseLCP + lensProfile: optische Mitte x0 = ImageXCenter·B, y0 = ImageYCenter·H; fx = FocalLengthX·max(B, H).
+// 2. parseLCP + lensProfile: optische Mitte x0 = ImageXCenter·B, y0 = ImageYCenter·H; fx = FocalLengthX·max(B, H);
+//    im Hochformat (flip 6) wird die Mitte mitgedreht.
 // 3. bayerOffsets: Photosite-Lage von Rot/Blau aus LibRaw filters (EOS 90D: RGGB) und flip (wie LibRaw flip_index:
 //    Bit 4 vertauscht Zeile/Spalte, Bit 2 spiegelt die Zeile, Bit 1 die Spalte).
 // 4. Synthetische Mondkante: Rot/Blau um bekannte Strecke verschoben → measureChannelLimbs findet sie (±0,08 px), chromaWarp nimmt sie
@@ -39,6 +40,9 @@ const LCP=`<?xml version="1.0" encoding="UTF-8"?>
     const x0=(W-1)/2+0.03*W,y0=(H-1)/2-0.04*H,fx=13.4234*W;
     out.lcp={ok:Math.abs(pl.vign.x0-x0)<2&&Math.abs(pl.vign.y0-y0)<2&&Math.abs(pl.tca.y0-y0)<2&&rel(pl.vign.fx,fx)<3e-3&&pl.vign.k[0]===-12&&Math.abs(pl.tca.rot[2]+0.99985*2)<1e-12,
       x0:pl.vign.x0,y0:pl.vign.y0,soll:[x0,y0],fx:pl.vign.fx,fxSoll:fx};
+    /* Hochformat (flip 6, Bild 4660 × 6984): Sensor-Versatz (+0,03 B, −0,04 H) wird zu (+0,04 H, +0,03 B) */
+    const p6=lensProfile({...ex,focal:300,N:8},H,W,lcp,6),x6=(H-1)/2+0.04*H,y6=(W-1)/2+0.03*W;
+    out.lcpHochformat={ok:Math.abs(p6.vign.x0-x6)<2&&Math.abs(p6.vign.y0-y6)<2,x0:p6.vign.x0,y0:p6.vign.y0,soll:[x6,y6]};
     const f90=3031741620,o0=bayerOffsets(f90,0),o3=bayerOffsets(f90,3),o6=bayerOffsets(f90,6);
     out.bayer={ok:''+o0.R==='-0.5,-0.5'&&''+o0.B==='0.5,0.5'&&''+o3.R==='0.5,0.5'&&''+o6.R==='0.5,-0.5'&&bayerOffsets(9,0)===null,o0,o3,o6};
     // 4. synthetische Kante: Arbeitsbild 600×400 aus Halbbild 600×400 (F = 2 Sensorpixel je Arbeitspixel)

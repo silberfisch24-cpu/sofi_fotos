@@ -161,6 +161,9 @@ a.dl{color:var(--accent)}
     <details class="pn" data-k="entwicklung" open><summary>Entwicklung</summary><div class="pb">
       <div class="row"><button class="btn" id="autoev">Auto-Belichtung</button><label title="Mondscheibe schwarz maskieren"><input type="checkbox" id="black" checked> Mond schwarz</label></div>
       <div id="sl-tone"></div>
+      <div class="kv"><label for="filterart" title="Strukturfilter für die Korona, auf der linearen Fusion vor der Entwicklung, Ringe um die Sonnenmitte">Korona-Filter</label><select id="filterart"><option value="aus" selected>aus</option><option value="nrgf">NRGF</option><option value="fnrgf">FNRGF</option><option value="hochpass">Hochpass (Druckmüller)</option></select></div>
+      <div id="sl-filter"></div>
+      <p class="hint help">NRGF teilt jeden Ring um die Sonne durch seine Helligkeit und Streuung, dadurch ist die Korona überall gleich hell. FNRGF macht das zusätzlich abhängig vom Winkel (Ordnung = Feinheit) und hebt Strahlen besser hervor. Hochpass verstärkt feine Strukturen, jede Größe auf ihren örtlichen Kontrast normiert (Detail &gt; 1 verstärkt). Der Export „TIFF 32 lin.“ bleibt ungefiltert.</p>
     </div></details>
     <details class="pn" data-k="fusion" open><summary>Fusion</summary><div class="pb">
       <div id="sl-merge"></div>
@@ -1370,13 +1373,13 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.10';
+const VERSION='2.11';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
   moon:{cx:0,cy:0,r:100,q:1,phi:0,ok:false,src:''},sun:{dx:0,dy:0},hdr:null,prof:null,needAuto:false,msg:'',color:null,calib:null,
   series:[],cur:0,useSeries:false,perSeries:7,combMode:'mean',srcInfo:null,
-  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0,ks:10,gam:1.0,alpha:0.7,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true}};
+  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0,ks:10,gam:1.0,alpha:0.7,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true,filterArt:'aus',filterStaerke:1,filterOrdnung:8,filterDetail:2}};
 window.__S=S;
 
 /* ---------- Metadaten und Belichtung ---------- */
@@ -1647,15 +1650,18 @@ function interpProfile(items,focal,av){
 }
 /* Profil für ein Bild W×H (volle Sensorpixel, Ausgabeausrichtung), pix = Pixelabstand in mm.
    Rückgabe {quelle, vign{k,fx,fy,x0,y0}|null, tca{rot,blau,fx,fy,x0,y0}|null, hinweis[]} oder null. */
-function lensProfile(ex,W,H,lcp){
+function lensProfile(ex,W,H,lcp,flip=0){
   const focal=ex.focal,N=ex.N,pix=ex.pix;if(!(focal>0&&N>0&&pix>0))return null;
   const av=2*Math.log2(N),cx=(W-1)/2,cy=(H-1)/2,out={quelle:null,objektiv:ex.lens,brennweite:focal,blende:N,vign:null,tca:null,hinweis:[]};
   if(lcp&&(!lcp.info.lens||!ex.lens||sameLens(lcp.info.lens,ex.lens))){
     const ck=lcp.info.crop,ourLong=Math.max(W,H)*pix,longK=ck>0?DIAG_KB/ck*3/Math.hypot(3,2):ourLong;
     if(ck>0&&Math.abs(longK/ourLong-1)>0.02)out.hinweis.push(`LCP für Cropfaktor ${ck}, auf diesen Sensor umgerechnet`);
     /* Adobe-Modell wie RawTherapee lcp.cc: Brennweite in Einheiten von max(B,H), optische Mitte auf Breite bzw. Höhe */
-    const s=longK/pix,sw=s*W/Math.max(W,H),sh=s*H/Math.max(W,H);
-    const geo=P=>{const fxn=P.fxn>0?P.fxn:focal/longK,fyn=P.fyn>0?P.fyn:fxn;return [fxn*s,fyn*s,cx+(P.x0n-0.5)*sw,cy+(P.y0n-0.5)*sh]};
+    /* Mitte und Brennweite gelten für den Sensor im Querformat: bei flip 3/5/6 mitdrehen (wie bayerOffsets) */
+    const s=longK/pix,sens5=flip===5||flip===6,Ws=sens5?H:W,Hs=sens5?W:H,sw=s*Ws/Math.max(W,H),sh=s*Hs/Math.max(W,H);
+    const geo=P=>{const fxn=P.fxn>0?P.fxn:focal/longK,fyn=P.fyn>0?P.fyn:fxn,ox=(P.x0n-0.5)*sw,oy=(P.y0n-0.5)*sh;
+      const [ux,uy,fx,fy]=flip===3?[-ox,-oy,fxn*s,fyn*s]:flip===6?[-oy,ox,fyn*s,fxn*s]:flip===5?[oy,-ox,fyn*s,fxn*s]:[ox,oy,fxn*s,fyn*s];
+      return [fx,fy,cx+ux,cy+uy]};
     const dist=e=>isNaN(e.dist)?1e9:e.dist;
     const vs=lcp.ents.filter(e=>e.vign&&!isNaN(e.av)),best=new Map();
     for(const e of vs){const k=e.focal+'|'+e.av;if(!best.has(k)||dist(e)>dist(best.get(k)))best.set(k,e)}
@@ -1697,7 +1703,7 @@ async function lensSetup(src,file){
   const Wf=2*src.w,Hf=2*src.h;
   if(!(ex.pix>0)){const crop={'EOS 90D':1.613,'EOS 80D':1.613,'EOS 7D Mark II':1.613,'EOS R7':1.613}[m.model]||1.6;
     ex.pix=DIAG_KB/crop/Math.hypot(Wf,Hf);ex.pixGeschaetzt=true}
-  const prof=lensProfile(ex,Wf,Hf,S.lcp);
+  const prof=lensProfile(ex,Wf,Hf,S.lcp,m.flip||0);
   return {ex,prof,Wf,Hf,srcW:src.w,srcH:src.h,ofs:bayerOffsets(m.filters,m.flip),flip:m.flip||0};
 }
 /* Vignettierung: Kamera-RGB jeder Arbeitspixel-Mitte durch V teilen (V ändert sich innerhalb eines Pixels nicht merklich) */
@@ -1821,6 +1827,125 @@ function lensInfoText(){
   if(S.p.dispMessen)parts.push(d?`Farbversatz am Mondrand R (${d.R.map(v=>v.toFixed(2)).join(', ')}) B (${d.B.map(v=>v.toFixed(2)).join(', ')}) ±${Math.max(d.sR,d.sB).toFixed(2)} px (volle Aufl.)${d.angewandt?'':' – zu klein, nicht korrigiert'}`:'Farbversatz nicht messbar');
   return parts.join(' ');
 }
+/* ================= Korona-Filter (ab v2.11) =================
+   Gleiche Mathematik wie vollaufloesung/korona_filter.py (dort mit Quellen beschrieben). Kurz: auf L = ln(Y) der linearen
+   HDR-Fusion, Längen in Einheiten des Mondradius R, Ringe um die Sonnenmitte, Mondscheibe unverändert (Einblendung R…1,01 R).
+   NRGF: L_f = m̄ + s̄·(L − m(r))/s(r). FNRGF: m, s zusätzlich als Fourier-Reihe im Positionswinkel (64 Sektoren, Ordnung K).
+   Hochpass (Druckmüller, vereinfacht): Bänder D_k = B_(k−1) − B_k, B_k = Gauß(σ_k), jedes Band auf seinen lokalen Effektivwert
+   normiert. RGB' = RGB·exp(L' − L). Gauß = drei Boxfilter (Kovesi), Null-Rand, normierte Faltung.
+   Wirkt auf eine Kopie: S.hdrLin bleibt die ungefilterte Fusion (Export „TIFF 32 lin.“), S.hdr ist das gefilterte Bild. */
+const KF={SEK:64,ABD:[0.6,0.9],RIDGE:1e-3,BANDS:[0.015,0.04,0.1,0.25],LMAX:Math.log(1e4)};
+function kfBoxes(sigma){
+  if(sigma<0.5)return [];
+  const n=3,wI=Math.sqrt(12*sigma*sigma/n+1);let wl=Math.floor(wI);if(wl%2===0)wl--;const wu=wl+2;
+  const m=Math.round((12*sigma*sigma-n*wl*wl-4*n*wl-3*n)/(-4*wl-4));
+  return [0,1,2].map(i=>i<m?wl:wu);
+}
+/* Box-Mittel über 2r+1 Werte in x und y, außerhalb 0 (Präfixsummen in Float64) */
+function kfBox(a,w,h,r){
+  if(r<=0)return a;
+  const t=new Float32Array(w*h),o=new Float32Array(w*h),k=1/(2*r+1),buf=new Float64Array(Math.max(w,h)+1);
+  for(let y=0;y<h;y++){const row=y*w;buf[0]=0;for(let x=0;x<w;x++)buf[x+1]=buf[x]+a[row+x];
+    for(let x=0;x<w;x++)t[row+x]=(buf[Math.min(x+r+1,w)]-buf[Math.max(x-r,0)])*k}
+  for(let x=0;x<w;x++){buf[0]=0;for(let y=0;y<h;y++)buf[y+1]=buf[y]+t[y*w+x];
+    for(let y=0;y<h;y++)o[y*w+x]=(buf[Math.min(y+r+1,h)]-buf[Math.max(y-r,0)])*k}
+  return o;
+}
+function kfGauss(a,w,h,sigma){for(const b of kfBoxes(sigma))a=kfBox(a,w,h,(b-1)>>1);return a}
+function kfMedian(a,sel){const v=[];for(let i=0;i<a.length;i++)if(sel[i])v.push(a[i]);if(!v.length)return NaN;v.sort((p,q)=>p-q);return v[v.length>>1]}
+/* NaN linear füllen, Rand konstant, über 5 Ringe mitteln (wie computeProfile / _glaetten) */
+function kfSmooth(v){
+  const n=v.length;let first=-1,last=-1;for(let i=0;i<n;i++)if(isFinite(v[i])){if(first<0)first=i;last=i}
+  if(first<0)return null;const u=Float64Array.from(v);
+  for(let i=0;i<first;i++)u[i]=u[first];for(let i=last+1;i<n;i++)u[i]=u[last];
+  for(let i=first;i<=last;i++)if(!isFinite(u[i])){let a=i-1;while(!isFinite(u[a]))a--;let c=i+1;while(!isFinite(u[c]))c++;u[i]=u[a]+(u[c]-u[a])*(i-a)/(c-a)}
+  const o=new Float64Array(n);for(let i=0;i<n;i++){let s=0,c=0;for(let k=-2;k<=2;k++){const q=i+k;if(q>=0&&q<n){s+=u[q];c++}}o[i]=s/c}
+  return o;
+}
+function kfSolve(A,b){/* Gauß-Elimination mit Pivotsuche, A n×n (Array von Arrays), überschreibt A und b */
+  const n=b.length;
+  for(let c=0;c<n;c++){let p=c;for(let r=c+1;r<n;r++)if(Math.abs(A[r][c])>Math.abs(A[p][c]))p=r;
+    [A[c],A[p]]=[A[p],A[c]];[b[c],b[p]]=[b[p],b[c]];const d=A[c][c];if(Math.abs(d)<1e-300)return null;
+    for(let r=c+1;r<n;r++){const f=A[r][c]/d;if(!f)continue;for(let k=c;k<n;k++)A[r][k]-=f*A[c][k];b[r]-=f*b[c]}}
+  const x=new Array(n).fill(0);for(let r=n-1;r>=0;r--){let s=b[r];for(let k=r+1;k<n;k++)s-=A[r][k]*x[k];x[r]=s/A[r][r]}
+  return x;
+}
+function kfNRGF(L,V,rr,th,w,h,R,K){
+  const P=w*h,dr=R/100;let rmax=0;for(let i=0;i<P;i++)if(rr[i]>rmax)rmax=rr[i];
+  const nb=Math.floor(rmax/dr)+2,bin=i=>Math.min(Math.floor(rr[i]/dr),nb-1);
+  const n=new Float64Array(nb),s1=new Float64Array(nb),s2=new Float64Array(nb);
+  for(let i=0;i<P;i++)if(V[i]){const b=bin(i),l=L[i];n[b]++;s1[b]+=l;s2[b]+=l*l}
+  const m0=new Float64Array(nb).fill(NaN),sd0=new Float64Array(nb).fill(NaN);
+  for(let b=0;b<nb;b++)if(n[b]>=12){m0[b]=s1[b]/n[b];sd0[b]=Math.sqrt(Math.max(s2[b]/n[b]-m0[b]*m0[b],0))}
+  const nc=2*K+1,CM=Array.from({length:nc},()=>new Float64Array(nb).fill(NaN)),CS=Array.from({length:nc},()=>new Float64Array(nb).fill(NaN));
+  CM[0].set(m0);CS[0].set(sd0);
+  if(K>0){
+    const A=KF.SEK,sn=new Float64Array(nb*A),q1=new Float64Array(nb*A),q2=new Float64Array(nb*A);
+    for(let i=0;i<P;i++)if(V[i]){const j=Math.min(Math.floor((th[i]+Math.PI)/(2*Math.PI)*A),A-1),k=bin(i)*A+j,l=L[i];sn[k]++;q1[k]+=l;q2[k]+=l*l}
+    const X=[];for(let j=0;j<A;j++){const t=-Math.PI+(j+0.5)*2*Math.PI/A,row=[1];for(let k=1;k<=K;k++)row.push(Math.cos(k*t),Math.sin(k*t));X.push(row)}
+    const dk=k=>k<=K/2?1:0.5*(1+Math.cos(Math.PI*(k-K/2)/(K/2+1)));/* untere Hälfte voll, obere Kosinus-Abfall */
+    const damp=[1],ridge=[0];for(let k=1;k<=K;k++){damp.push(dk(k),dk(k));ridge.push(KF.RIDGE*k*k,KF.RIDGE*k*k)}
+    for(let b=0;b<nb;b++){
+      const js=[];for(let j=0;j<A;j++)if(sn[b*A+j]>=3)js.push(j);
+      const cov=js.length/A;
+      if(cov<KF.ABD[0]){if(isFinite(m0[b]))for(let c=1;c<nc;c++){CM[c][b]=0;CS[c][b]=0}continue}
+      const fac=Math.min(1,(cov-KF.ABD[0])/(KF.ABD[1]-KF.ABD[0]));/* Ordnungen ≥ 1 bei Teilabdeckung einblenden */
+      let W=0;const N=Array.from({length:nc},()=>new Float64Array(nc)),bm=new Float64Array(nc),bs=new Float64Array(nc);
+      for(const j of js){const k=b*A+j,wj=sn[k],mu=q1[k]/wj,sg=Math.sqrt(Math.max(q2[k]/wj-mu*mu,0)),x=X[j];W+=wj;
+        for(let a=0;a<nc;a++){const wa=wj*x[a];bm[a]+=wa*mu;bs[a]+=wa*sg;for(let c=0;c<nc;c++)N[a][c]+=wa*x[c]}}
+      for(let a=0;a<nc;a++)N[a][a]+=ridge[a]*W;
+      const cm=kfSolve(N.map(r=>Array.from(r)),Array.from(bm)),cs=kfSolve(N.map(r=>Array.from(r)),Array.from(bs));
+      if(!cm||!cs)continue;for(let c=0;c<nc;c++){const d=damp[c]*(c>0?fac:1);CM[c][b]=cm[c]*d;CS[c][b]=cs[c]*d}
+    }
+  }
+  for(let c=0;c<nc;c++){const a=kfSmooth(CM[c]),s=kfSmooth(CS[c]);if(!a||!s)return null;CM[c]=a;CS[c]=s}
+  const m=new Float32Array(P),s=new Float32Array(P);
+  for(let i=0;i<P;i++){
+    const q=clamp(rr[i]/dr-0.5,0,nb-1),i0=q|0,i1=Math.min(i0+1,nb-1),u=q-i0,ip=C=>C[i0]*(1-u)+C[i1]*u;
+    let mv=ip(CM[0]),s0=ip(CS[0]),sv=s0;
+    if(K>0){const t=th[i];for(let k=1;k<=K;k++){const ck=Math.cos(k*t),sk=Math.sin(k*t);mv+=ip(CM[2*k-1])*ck+ip(CM[2*k])*sk;sv+=ip(CS[2*k-1])*ck+ip(CS[2*k])*sk}}
+    m[i]=mv;s[i]=Math.max(sv,Math.max(0.25*s0,1e-3));
+  }
+  const qa=Math.min(nb-1,Math.max(0,1.25*R/dr-0.5)),a0=qa|0,mbar=CM[0][a0]*(1-(qa-a0))+CM[0][Math.min(a0+1,nb-1)]*(qa-a0);
+  const sv=[];for(let b=0;b<nb;b++)if(isFinite(sd0[b])&&b*dr>=1.1*R)sv.push(CS[0][b]);
+  if(!sv.length)for(let b=0;b<nb;b++)sv.push(CS[0][b]);sv.sort((p,q)=>p-q);
+  return {m,s,mbar,sbar:sv[sv.length>>1]};
+}
+function kfHochpass(L,V,rr,w,h,R,detail){
+  const P=w*h,Vf=new Float32Array(P),Lv=new Float32Array(P),ring=new Uint8Array(P),acc=new Float32Array(P);
+  let anyRing=false;
+  for(let i=0;i<P;i++){if(V[i]){Vf[i]=1;Lv[i]=L[i];if(rr[i]>=1.1*R&&rr[i]<=3*R){ring[i]=1;anyRing=true}}}
+  let prev=L;
+  for(const sk of KF.BANDS){
+    const sg=sk*R,den=kfGauss(Vf,w,h,sg),num=kfGauss(Lv,w,h,sg),B=new Float32Array(P),D=new Float32Array(P),D2=new Float32Array(P);
+    for(let i=0;i<P;i++){B[i]=den[i]>1e-3?num[i]/den[i]:L[i];D[i]=prev[i]-B[i];D2[i]=V[i]?D[i]*D[i]:0}
+    const den2=kfGauss(Vf,w,h,2*sg),n2=kfGauss(D2,w,h,2*sg),N=new Float32Array(P);
+    for(let i=0;i<P;i++)N[i]=den2[i]>1e-3?Math.sqrt(Math.max(n2[i]/den2[i],0)):0;
+    const Nbar=kfMedian(N,anyRing?ring:V),fl=0.5*Nbar+1e-12;
+    for(let i=0;i<P;i++)acc[i]+=detail*D[i]*(Nbar/Math.max(N[i],fl))-D[i];
+    prev=B;
+  }
+  return acc;
+}
+/* Filter-Einstellungen aus den flachen Reglerwerten S.p.filterArt … (so stehen sie auch im JSON unter parameter) */
+const filterParams=()=>({art:S.p.filterArt,staerke:S.p.filterStaerke,ordnung:S.p.filterOrdnung,detail:S.p.filterDetail});
+/* Filter auf ein HDR-Bild hd ({w,h,s,rgb}) anwenden. Gibt ein neues hd zurück (oder hd selbst, wenn aus). */
+function koronaFilter(hd){
+  const f=filterParams();if(!hd||!['nrgf','fnrgf','hochpass'].includes(f.art)||!(f.staerke>0)||!S.moon.ok)return hd;
+  const t0=performance.now(),w=hd.w,h=hd.h,P=w*h,sc=hd.s,rgb=hd.rgb,R=S.moon.r/sc,sn=sunC(),sx=sn.x/sc,sy=sn.y/sc,md=moonMetric(sc);
+  const L=new Float32Array(P),V0=new Uint8Array(P),V=new Uint8Array(P),rr=new Float32Array(P),th=new Float32Array(P),wm=new Float32Array(P);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,o=i*3,Y=0.2126*rgb[o]+0.7152*rgb[o+1]+0.0722*rgb[o+2],d=md(x,y);
+    if(Y>0&&isFinite(Y)){V0[i]=1;L[i]=Math.log(Y);if(d>=1.01*R)V[i]=1}
+    rr[i]=Math.hypot(x-sx,y-sy);th[i]=Math.atan2(y-sy,x-sx);const t=clamp((d-R)/(0.01*R),0,1);wm[i]=t*t*(3-2*t)}
+  let dL;
+  if(f.art==='hochpass')dL=kfHochpass(L,V,rr,w,h,R,f.detail);
+  else{const r=kfNRGF(L,V,rr,th,w,h,R,f.art==='fnrgf'?Math.max(0,f.ordnung|0):0);if(!r)return hd;
+    dL=new Float32Array(P);for(let i=0;i<P;i++)dL[i]=r.mbar+r.sbar*(L[i]-r.m[i])/r.s[i]-L[i]}
+  const out=new Float32Array(P*3);
+  for(let i=0;i<P;i++){const e=V0[i]?Math.exp(clamp(f.staerke*wm[i]*dL[i],-KF.LMAX,KF.LMAX)):1,o=i*3;out[o]=rgb[o]*e;out[o+1]=rgb[o+1]*e;out[o+2]=rgb[o+2]*e}
+  S.filterMs=Math.round(performance.now()-t0);
+  return {...hd,rgb:out,filtered:f.art};
+}
 const RAWX=/\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$/i;
 function hue(i,n){return `hsl(${Math.round(i/Math.max(1,n)*300)} 70% 55%)`}
 
@@ -1873,7 +1998,7 @@ async function loadFiles(files){
   setBusy(true);
   try{
     S.series=groups.map((g,i)=>({name:`Serie ${i+1}`,files:g,use:true,res:null}));S.cur=0;S.useSeries=false;
-    S.frames=[];S.demo=false;S.hdr=null;
+    S.frames=[];S.demo=false;S.hdr=null;S.hdrLin=null;
     const out=await withMaybeLib(groups[0],call=>decodeFiles(groups[0],call,true));
     $('#status').classList.remove('warn');
     finishLoad(out);
@@ -2393,11 +2518,12 @@ function mergeFrames(scale,combine){
   }
   return {w,h,s:scale,rgb:out,dom,emax};
 }
+/* Neue Fusion übernehmen: S.hdrLin = linear, S.hdr = mit Korona-Filter (oder dasselbe Objekt) */
+function setHDR(hd){S.hdrLin=hd;S.hdr=koronaFilter(hd);computeProfile()}
 function doMerge(scale){
   const t0=performance.now();
   const hd=mergeFrames(scale,true);if(!hd)return;
-  S.hdr=hd;
-  computeProfile();
+  setHDR(hd);
   S.lastMs=Math.round(performance.now()-t0);
 }
 const sunC=()=>({x:S.moon.cx+S.sun.dx,y:S.moon.cy+S.sun.dy});
@@ -2594,7 +2720,7 @@ async function computeSeries(){
   if(S.busy||S.series.length<2||!S.frames.length)return;
   if(!S.moon.ok){status('Erst den Mond der bearbeiteten Serie finden.',false);return}
   setBusy(true);
-  const save={frames:S.frames,ref:S.ref,moon:{...S.moon},moonInfo:S.moonInfo,hdr:S.hdr,prof:S.prof,msg:S.msg,viewFrame:S.viewFrame,useSeries:S.useSeries,calib:S.calib,farbv:S.farbv};
+  const save={frames:S.frames,ref:S.ref,moon:{...S.moon},moonInfo:S.moonInfo,hdr:S.hdr,hdrLin:S.hdrLin,prof:S.prof,msg:S.msg,viewFrame:S.viewFrame,useSeries:S.useSeries,calib:S.calib,farbv:S.farbv};
   const tpl=save.frames.map(f=>({zoneA:f.zoneA,zoneB:f.zoneB,evc:f.evc}));
   const notes=[];
   try{
@@ -2636,7 +2762,7 @@ async function computeSeries(){
     if(needLib)await withLib(body);else await body(null);
     checkGlare(refRgb,save.moon,notes);
   }finally{
-    Object.assign(S,{frames:save.frames,ref:save.ref,moon:save.moon,moonInfo:save.moonInfo,hdr:save.hdr,prof:save.prof,msg:save.msg,viewFrame:save.viewFrame,calib:save.calib,farbv:save.farbv});
+    Object.assign(S,{frames:save.frames,ref:save.ref,moon:save.moon,moonInfo:save.moonInfo,hdr:save.hdr,hdrLin:save.hdrLin,prof:save.prof,msg:save.msg,viewFrame:save.viewFrame,calib:save.calib,farbv:save.farbv});
     S.frames.forEach(f=>f.al||(f.dirty=true));
     setBusy(false);
   }
@@ -2722,7 +2848,9 @@ function drawOverlay(){
 let job=null,sched=false;
 function request(kind,scale){
   if(gpuUse())scale=1;
-  if(job){if(job.kind==='merge')kind='merge';scale=Math.min(job.scale,scale)}
+  /* Rang: merge (Fusion + Filter + Entwicklung) > filter (Filter + Entwicklung) > tone */
+  const rank={tone:0,filter:1,merge:2};
+  if(job){if(rank[job.kind]>rank[kind])kind=job.kind;scale=Math.min(job.scale,scale)}
   job={kind,scale};if(!sched){sched=true;requestAnimationFrame(runJob)}
 }
 let running=false;
@@ -2737,9 +2865,12 @@ async function runJob(){
       await ensureAlignedAsync();
       const t0=performance.now();let hd=null;
       if(gpuUse()){try{hd=await gpuMerge(true)}catch(e){gpuFail(e);hd=null}}
-      if(hd){S.hdr=hd;computeProfile();S.lastMs=Math.round(performance.now()-t0);S.lastDev='GPU'}
+      if(hd){setHDR(hd);S.lastMs=Math.round(performance.now()-t0);S.lastDev='GPU'}
       else{doMerge(gpuUse()?1:j.scale);S.lastDev='CPU'}
       if(S.needAuto){autoEV();S.needAuto=false}
+    }else if(j.kind==='filter'&&S.hdrLin){
+      $('#busy').hidden=false;await tick();
+      S.hdr=koronaFilter(S.hdrLin);computeProfile();
     }
     const t1=performance.now();
     await renderAsync();
@@ -3108,6 +3239,7 @@ const SPECS={
  align:[{k:'search',l:'Suchradius',min:4,max:80,step:1,u:' px'}],
  moon:[{k:'cx',l:'Mitte x',min:0,max:1000,step:0.05,geo:1,u:' px'},{k:'cy',l:'Mitte y',min:0,max:1000,step:0.05,geo:1,u:' px'},{k:'r',l:'Radius',min:10,max:500,step:0.05,geo:1,u:' px'},{k:'q',l:'Abplattung',min:0.95,max:1,step:0.0005,geo:1,fmt:v=>((1-v)*100).toFixed(2)+' %'},{k:'phi',l:'Achswinkel',min:-90,max:90,step:0.5,geo:1,fmt:v=>(+v).toFixed(1)+'°'},
    {k:'sdx',l:'Sonnenmitte Δx',min:-30,max:30,step:0.1,sun:'dx',u:' px',tone:1},{k:'sdy',l:'Sonnenmitte Δy',min:-30,max:30,step:0.1,sun:'dy',u:' px',tone:1}],
+ filter:[{k:'filterStaerke',l:'Filter-Stärke',min:0,max:1,step:0.02,fmt:v=>v.toFixed(2),filt:1},{k:'filterOrdnung',l:'FNRGF-Ordnung',min:1,max:16,step:1,fmt:v=>String(v|0),filt:1},{k:'filterDetail',l:'Hochpass-Detail',min:0.5,max:4,step:0.05,fmt:v=>v.toFixed(2),filt:1}],
  merge:[{k:'lo',l:'Schwarzschwelle',min:0.001,max:0.03,step:0.0005,fmt:v=>(v*100).toFixed(2)+' %'},{k:'hi',l:'Sättigungsgrenze',min:0.6,max:1,step:0.005,fmt:v=>(v*100).toFixed(1)+' %'},{k:'k',l:'Gewicht lang',min:0,max:2,step:0.05,fmt:v=>v.toFixed(2)},{k:'d0',l:'Übergang ab',min:0,max:1.5,step:0.01,fmt:v=>v.toFixed(2)+' R'},{k:'d1',l:'Übergang bis',min:0.02,max:2,step:0.01,fmt:v=>v.toFixed(2)+' R'}],
  tone:[{k:'ev',l:'Belichtung',min:-20,max:10,step:0.05,fmt:v=>(v>=0?'+':'')+v.toFixed(2)+' EV',tone:1},{k:'alpha',l:'Radialausgleich',min:0,max:1.5,step:0.02,fmt:v=>v.toFixed(2),tone:1},{k:'ks',l:'Kompression',min:0.1,max:1000,step:0.01,log:1,fmt:v=>v<10?v.toFixed(1):Math.round(v),tone:1},{k:'gam',l:'Gamma',min:0.8,max:3,step:0.02,fmt:v=>v.toFixed(2),tone:1},{k:'bp',l:'Schwarzpunkt',min:0,max:0.2,step:0.002,fmt:v=>v.toFixed(3),tone:1},{k:'sat',l:'Farbsättigung',min:0,max:2.5,step:0.05,fmt:v=>v.toFixed(2),tone:1}]
 };
@@ -3130,7 +3262,8 @@ function buildSliders(){
       const show=()=>{const v=get();out.textContent=sp.fmt?sp.fmt(v):(+v).toFixed(2)+(sp.u||'')};
       sliders[sp.k].sync=()=>{inp.value=toS(get());show()};
       const upd=final=>{set(fromS(inp.value));show();
-        if(sp.sun){if(S.hdr)computeProfile();request('tone',1)}
+        if(sp.sun){if(S.p.filterArt!=='aus')request('filter',1);else{if(S.hdr)computeProfile();request('tone',1)}}
+        else if(sp.filt){if(S.p.filterArt!=='aus')request('filter',1)}
         else if(sp.tone)request('tone',1);
         else if(grp==='align'){}
         else request('merge',final?1:2)};
@@ -3214,6 +3347,7 @@ $('#alignmode').addEventListener('change',e=>{S.p.alignMode=e.target.value});
 $('#zero').addEventListener('click',()=>{S.frames.forEach(f=>{f.dx=0;f.dy=0;f.dirty=true});calibrateExposures();renderTable();request('merge',1)});
 $('#fitmoon').addEventListener('click',async()=>{if(S.busy)return;status('Mond suchen …',true);await tick();fitMoon();setupGeoSliders();$('#alignmsg').textContent='';request('merge',1)});
 $('#ellipse').addEventListener('change',()=>$('#fitmoon').click());
+$('#filterart').addEventListener('change',e=>{S.p.filterArt=e.target.value;request('filter',1);histWhenIdle('Korona-Filter: '+e.target.selectedOptions[0].textContent)});
 $('#objkorr').addEventListener('change',e=>{S.p.objKorr=e.target.checked;reloadForLens()});
 $('#dispkorr').addEventListener('change',e=>{S.p.dispMessen=e.target.checked;reloadForLens()});
 $('#usegpu').addEventListener('change',e=>{GPU.want=e.target.checked;gpuBadge();request('merge',1)});
@@ -3282,7 +3416,7 @@ $('#exppng').addEventListener('click',()=>{
   c.toBlob(async b=>blobSave(await pngWithText(b,[['Description',asciiJSON(infoJSON('PNG'))],['Software','Finsternis-Fusion '+VERSION]]),'finsternis-fusion.png'),'image/png');
 });
 $('#exptif').addEventListener('click',()=>{const hd=fullHDR();if(!hd)return;blobSave(writeTIFF(hd.w,hd.h,toneRGB(hd.rgb,hd.w,hd.h,1,16),16,asciiJSON(infoJSON('TIFF 16'))),'finsternis-fusion.tif')});
-$('#exptif32').addEventListener('click',()=>{const hd=fullHDR();if(!hd)return;blobSave(writeTIFF(hd.w,hd.h,hd.rgb,32,asciiJSON(infoJSON('TIFF 32 linear'))),'finsternis-fusion-linear.tif')});
+$('#exptif32').addEventListener('click',()=>{if(!fullHDR())return;const hd=S.hdrLin;/* linear, ohne Korona-Filter */blobSave(writeTIFF(hd.w,hd.h,hd.rgb,32,asciiJSON(infoJSON('TIFF 32 linear'))),'finsternis-fusion-linear.tif')});
 function paramsJSON(){
   const si=S.srcInfo||{w:S.srcW,h:S.srcH},fs=si.w/S.W,exf=exifExps();
   return {version:VERSION,arbeitsaufloesung:[S.W,S.H],quelle:{breite:si.w,hoehe:si.h,raw:!!si.raw,halbeGroesse:!!si.halfSize,kamera:si.model||'',faktorZuQuelle:+fs.toFixed(6),hinweis:si.halfSize?'Quelle ist das RAW in halber Größe (LibRaw half_size). Faktor zur vollen Sensorauflösung zusätzlich ×2.':''},
@@ -3311,7 +3445,7 @@ function infoJSON(kind){
   document.querySelectorAll('#info dt').forEach(dt=>{rows[dt.textContent]=dt.nextElementSibling.textContent});
   o.export={art:kind||'JSON',zeitpunkt:new Date().toString()};
   o.info={feld:rows,rechner:{gpu:gpuUse(),gpuName:GPU.name||null,gpuHinweis:GPU.err||null,threads:navigator.hardwareConcurrency||null,workerPool:poolSize(),speicherGB:navigator.deviceMemory||null,browser:navigator.userAgent},
-    zeitenMs:{rawDekodieren:S.decodeMs||null,verschieben:S.alignMs||null,fusion:S.lastMs||null,fusionAuf:S.lastDev||null,entwicklung:S.toneMs||null},meldung:$('#status').textContent};
+    zeitenMs:{rawDekodieren:S.decodeMs||null,verschieben:S.alignMs||null,fusion:S.lastMs||null,koronaFilter:S.p.filterArt!=='aus'?S.filterMs||null:null,fusionAuf:S.lastDev||null,entwicklung:S.toneMs||null},meldung:$('#status').textContent};
   o.historie={aktuell:H.i,schritte:H.list.map((e,i)=>({nr:i,schritt:e.label,zeit:e.t.toLocaleTimeString('de-DE')}))};
   o.ansicht={schwarzeMondscheibe:$('#black').checked,abplattungErlaubt:$('#ellipse').checked,serienKombiniert:S.useSeries,serienModus:S.combMode};
   return o;
@@ -3372,7 +3506,7 @@ function histRestore(j){
     sn.ser.forEach((u,k)=>{if(S.series[k])S.series[k].use=u});
     S.useSeries=sn.useSeries&&S.series.some(s=>s.res);
     if(sn.fr.length===S.frames.length)S.frames.forEach((f,k)=>{const a=sn.fr[k];if(f.dx!==a[4]||f.dy!==a[5])f.dirty=true;[f.t,f.evc,f.zoneA,f.zoneB,f.dx,f.dy,f.em]=a});
-    $('#black').checked=sn.black;$('#ellipse').checked=sn.ell;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
+    $('#black').checked=sn.black;$('#filterart').value=S.p.filterArt;$('#ellipse').checked=sn.ell;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
     $('#seruse').checked=S.useSeries;$('#sermode').value=S.combMode;
     syncSliders();setupGeoSliders();renderTable();renderSeries();
     H.i=j;S.msg='Historie: '+e.label;
