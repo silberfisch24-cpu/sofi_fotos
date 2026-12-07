@@ -12,7 +12,7 @@ mehrere Serien à 7 Belichtungen über die Totalität.
 
 | Pfad | Was |
 |------|-----|
-| `tool/finsternis-fusion.html` | **Finsternis-Fusion v2.7**: interaktives Tool, eine einzige HTML-Datei ohne Internet-Abhängigkeit (gebaut). |
+| `tool/finsternis-fusion.html` | **Finsternis-Fusion v2.8**: interaktives Tool, eine einzige HTML-Datei ohne Internet-Abhängigkeit (gebaut). |
 | `tool/src/` | Quellen des Tools: `app.js`, `head.html`, `vendor/` (pako, UTIF, LibRaw-WASM + Worker). |
 | `scripts/build.py` | Baut die HTML aus `tool/src/` (`--check` prüft, ob sie aktuell ist). |
 | `scripts/serve.py`, `start-tool.bat` | Startet das Tool lokal mit den Headern, die die RAW-Dekodierung braucht. |
@@ -73,6 +73,8 @@ geplant, das die exportierten JSON-Parameter auf die Original-CR3s anwendet.
   (braucht Node und `npm i playwright`; ohne GPU rechnet Chromium per SwiftShader).
   Geprüft werden Ausrichtung < 0,1 px, Mond < 0,1 px, Belichtungsfaktoren < 1 %, CPU = GPU
   und der Fallback bei überbelichteten Pixeln.
+- RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
+  `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 
 ## JSON-Parameter (Kurzreferenz)
 
