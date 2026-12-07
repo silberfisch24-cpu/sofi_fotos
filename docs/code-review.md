@@ -1,0 +1,69 @@
+# Code-Review Finsternis-Fusion
+
+Review vom 07.12.2026, ausführlicher Bericht als Claude-Dokument:
+<https://claude.ai/artifact/7PRikuvmMrnmak6nM8WVaP>
+
+Diese Datei fasst die Befunde zusammen und hält fest, was davon in der
+eingecheckten Version (`tool/finsternis-fusion.html`, jetzt v2.7) erledigt ist.
+
+## Hohe Priorität: Korrektheit
+
+| # | Befund | Stand in v2.6 |
+|---|--------|---------------|
+| 1 | **TIFF-Pfad** kürzte 16-Bit-TIFFs über `UTIF.toRGBA8()` auf 8 Bit und linearisierte mit der sRGB-Kurve; UTIF kam vom CDN (ohne Internet kein TIFF). | Erledigt: 8/16/32-Bit-Float-TIFF direkt aus dem IFD gelesen, Kurve wählbar (linear, sRGB, Gamma 1,8/2,2), UTIF und pako eingebettet. |
+| 2 | **Weißabgleich pro Bild** („wie aufgenommen“): bei Auto-WB Farbsprünge zwischen den Belichtungen. | Erledigt: RAW wird ohne WB dekodiert, ein gemeinsamer WB (Referenzbild oder Tageslicht) für alle Bilder. „Je Bild“ bleibt als Option, ist als nicht empfohlen markiert. |
+| 3 | **Belichtungsverhältnisse nur aus EXIF**: schon 3–5 % Abweichung erzeugen Ringe an den Zonenübergängen. | Erledigt: Faktoren werden paarweise aus den Bilddaten gemessen (robuster Median, EXIF als Startwert und Plausibilitätsgrenze). |
+| 4 | **Clipping-Erkennung erst nach WB und Farbmatrix**: Rotkanal verliert eine Blende, trifft gerade Protuberanzen. | Erledigt: Clipping pro Rohkanal vor WB/Matrix, WB und Matrix danach in Gleitkomma. |
+
+## Mittlere Priorität
+
+| Thema | Befund | Stand in v2.6 |
+|-------|--------|---------------|
+| Radiale Angleichung | Profil war auf die Mondmitte zentriert, die Korona ist um die Sonnenmitte symmetrisch. | Erledigt: eigene Sonnenmitte (Regler), Profil per Median. |
+| PNG-Export | Exportierte die aktuelle Ansicht (Zonen, Einzelbild …). | Erledigt: Export rechnet immer `toneRGB` auf das Ergebnis. |
+| Mondsuche | Größte dunkle Region, feste Schwelle, Radius +0,5 px. | Erledigt: Kandidaten nach Rundheit, Kante subpixelgenau über Gradientenmaximum auf radialen Strahlen, robuster Kreis-/Ellipsenfit (Refraktions-Abplattung ≈ 1,8 %). |
+| Ablauf | Ausrichtung lief vor der Mondsuche, Modus „nur Mondrandring“ griff nie. | Erledigt: Mond → Ring-Ausrichtung → Mond erneut. |
+| Kostenfunktion | `ssd` bevorzugte große Überlappung. | Erledigt: reine Varianz mit Mindestanzahl, Subpixel per Lucas-Kanade. |
+| Interpolation | Bilinear, Bilder je nach Versatz unterschiedlich weich. | Erledigt: bikubisch (Catmull-Rom), auf Nachbarwerte begrenzt (kein Überschwingen am Mondrand). |
+| JSON-Parameter | Ohne Quellgröße, Halbgrößen-Faktor, Referenzbild, Sonnenmitte, gemessene Belichtungen, Version. | Erledigt: JSON v2.6 mit allen Feldern, zusätzlich in TIFF-`ImageDescription` und PNG-`tEXt`. |
+| TIFF-Export | Nur das tonwertgemappte Bild. | Erledigt: zusätzlich lineares 32-Bit-Float-TIFF. |
+
+## Performance und Robustheit
+
+| Befund | Stand in v2.6 |
+|--------|---------------|
+| Neuer LibRaw-Worker pro Datei | Bis 6 Worker parallel, je Worker mehrere Dateien. |
+| Hauptthread blockiert | Fusion und Entwicklung auf der GPU (WebGPU, CPU-Fallback), Verschieben im Worker-Pool. Ausrichtung und Mondsuche laufen noch im Hauptthread. |
+| Keine Sperre bei laufender Arbeit | Erledigt (`setBusy`). |
+| Objekt-URLs nicht freigegeben | Erledigt. |
+| Volle Auflösung im Browser nicht machbar (≈ 3,6 GB für 7 Bilder) | Bleibt so: dafür das Skript in `vollaufloesung/`. |
+| CR3 der 90D ungetestet | Erledigt (v2.7): mit 14 echten CR3 getestet. Dabei gefunden: per Doppelklick (file://) blieb die RAW-Dekodierung stumm hängen, weil die LibRaw-WASM geteilten Speicher braucht. Jetzt klare Meldung und `start-tool.bat` / `scripts/serve.py`. |
+
+## QA-Review zu PR 1 (07.12.2026), erledigt in v2.7
+
+| Punkt | Änderung |
+|-------|----------|
+| Fallback bei Überbelichtung: hatte kein Bild Gewicht, nahm `grp` immer die längste Belichtung, auch wenn das Pixel übersteuert war (Faktor e_lang/e_kurz zu dunkel). | CPU und WGSL: übersteuert (m ≥ hi − 0,15) → kürzeste Belichtung, sonst längste. Regressionstest prüft beide Wege. |
+| LibRaw passte den Weißpunkt pro Bild an (`adjust_maximum_thr` Standard 0,75). | `adjustMaximumThr: 0` in `RAW_OPTS`. |
+| Quellen fehlten im Repo. | `tool/src/` + `scripts/build.py`; die gebaute HTML ist byte-genau reproduzierbar. |
+| Lizenzhinweise fehlten. | `THIRD_PARTY_LICENSES.md`. |
+| `computeSeries`: Fehler vor dem `try` sperrten die Oberfläche dauerhaft. | Verschieben und Referenz-Fusion liegen jetzt im `try`. |
+| (beim CR3-Test gefunden) Info-Feld zeigte nach „Serien berechnen“ den Mond der letzten Serie. | `moonInfo` wird mit gesichert und wiederhergestellt. |
+
+## Offene Punkte (Stand 07.12.2026)
+
+- Echte GPU-Zeiten auf Christians PC (RTX 5070) stehen aus.
+- Ausrichtung und Mondsuche laufen single-thread.
+- Downloads im Artefakt-Rahmen werden je nach Umgebung blockiert; die lokal geöffnete HTML-Datei hat das Problem nicht.
+
+## Aufnahmebedingungen, die das Verfahren prägen
+
+- 300 mm an der 90D: ≈ 2,2″ pro Pixel in voller Auflösung.
+- Feste Montierung ohne Nachführung: Drift ≈ 15″/s, also ≈ 7 px/s in voller Auflösung.
+  Eine 1-s-Belichtung ist dadurch um ≈ 7 px verschmiert (nicht korrigierbar).
+- Bildfelddrehung ≈ 0,05°/min: innerhalb einer Serie vernachlässigbar, zwischen
+  Serien nötig (Ausrichtung mit Drehung im Serien-Modus).
+- Mond gegenüber Sonne ≈ 0,5″/s: beim Kombinieren mehrerer Serien liegt der
+  Mondrand jeweils woanders. Deshalb Zone A (Rand, Protuberanzen) aus einer Serie,
+  Zone B (Korona) gemittelt.
+- Sonnenhöhe ≈ 6°: Refraktions-Abplattung ≈ 1,8 % (gemessen 1,9 %), daher Ellipsenfit.

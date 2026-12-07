@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finsternis-Fusion</title>
+<style>
+/* Lightroom-artig: dunkle, randlose Arbeitsfläche, schmale Regler-Leiste rechts, Bildtabelle unten */
+:root{--bg:#1c1c1c;--panel:#262626;--panel2:#2e2e2e;--ink:#d8d8d8;--muted:#8e8e8e;--line:#3a3a3a;--accent:#6fbccb;--accent-ink:#0b2126;--warn:#f0a35e;--field:#333333;--stage:#0b0b0b;color-scheme:dark}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:12px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+.app{display:grid;grid-template-columns:var(--lw,250px) minmax(0,1fr) var(--rw,310px);grid-template-rows:auto minmax(0,1fr) auto;height:100vh;height:100dvh}
+body.nopanel .app{grid-template-columns:0 minmax(0,1fr) 0}body.nopanel .side{display:none}
+.top{grid-column:1/-1;display:flex;align-items:center;gap:6px 12px;padding:4px 8px;background:var(--panel);border-bottom:1px solid #111;min-height:32px;flex-wrap:nowrap;overflow:hidden}
+h1{margin:0 4px 0 2px;font-size:12.5px;font-weight:650;color:#eee;white-space:nowrap}
+.tabs{display:flex;gap:1px;background:#1a1a1a;border-radius:6px;padding:2px}
+.tabs button{border:0;background:transparent;color:var(--muted);padding:2px 9px;border-radius:4px;font:inherit;cursor:pointer}
+.tabs button[aria-pressed="true"]{background:var(--panel2);color:#fff}
+.top label{display:flex;align-items:center;gap:4px;color:var(--muted)}
+.top .sp{flex:1}
+#info dl{display:grid;grid-template-columns:78px minmax(0,1fr);gap:1px 6px;margin:0}
+#info dt{color:var(--muted)}
+#info dd{margin:0;overflow:hidden;text-overflow:ellipsis;color:#cfcfcf}
+#info dd.msg{white-space:normal;max-height:4.2em;overflow:auto}
+#status.warn{color:var(--warn)}
+button,select,input,textarea{font:inherit;color:inherit}
+button.btn{border:1px solid var(--line);background:var(--field);padding:3px 8px;border-radius:4px;cursor:pointer;color:var(--ink)}
+button.btn:hover{border-color:var(--accent)}
+button.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button.btn.ic{padding:2px 7px}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+select,input[type=text],input[type=number],input.num{background:var(--field);border:1px solid var(--line);border-radius:4px;padding:1px 4px;height:22px}
+#stage{grid-column:2;grid-row:2;overflow:auto;background:var(--stage);display:flex;position:relative}
+#wrap{position:relative;margin:auto;flex:none}
+#wrap canvas{position:absolute;left:0;top:0;width:100%;height:100%;image-rendering:auto}
+#ov{pointer-events:none}
+#hov{display:none;pointer-events:none;outline:2px solid var(--accent);outline-offset:-2px}
+#ov.pick{pointer-events:auto;cursor:crosshair}
+.spin{width:11px;height:11px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+.side{grid-row:2/4;overflow-y:auto;overflow-x:hidden;background:var(--panel);scrollbar-width:thin;white-space:nowrap}
+#panel{grid-column:3;border-left:1px solid #111}
+#left{grid-column:1;border-right:1px solid #111;display:flex;flex-direction:column}
+#left details.grow[open]{flex:none}
+#left details.grow[open]>.pb{min-height:0}
+#hist{list-style:none;margin:4px 0 0;padding:0;overflow-y:auto;max-height:240px;min-height:60px;border:1px solid #1a1a1a;background:#202020;border-radius:3px}
+#hist li{padding:2px 8px;cursor:pointer;color:#c8c8c8;overflow:hidden;text-overflow:ellipsis}
+#hist li:hover{background:#2f2f2f}
+#hist li.cur{background:#3d4446;color:#fff}
+#hist li.fut{color:#6d6d6d}
+.kv{display:grid;grid-template-columns:104px minmax(0,1fr);gap:6px;align-items:center;margin:3px 0}
+.kv label{color:#bdbdbd;overflow:hidden;text-overflow:ellipsis}
+.kv select,.kv input{width:100%}
+.sub{margin:8px 0 2px;color:#e6e6e6;font-weight:600;border-top:1px solid var(--line);padding-top:6px}
+#serlist .row{flex-wrap:nowrap}#serlist label{overflow:hidden;text-overflow:ellipsis}
+#serlist .info{color:var(--muted);font-size:11px;margin:-2px 0 4px 18px;overflow:hidden;text-overflow:ellipsis}
+details.pn{border-bottom:1px solid #1a1a1a}
+details.pn>summary{list-style:none;cursor:pointer;padding:6px 10px;font-weight:600;font-size:12px;color:#e6e6e6;background:var(--panel2);display:flex;justify-content:space-between;user-select:none}
+details.pn>summary::-webkit-details-marker{display:none}
+details.pn>summary::after{content:"◂";color:var(--muted)}
+details.pn[open]>summary::after{content:"▾"}
+.pb{padding:4px 10px 8px}
+.row{display:flex;flex-wrap:nowrap;gap:4px 6px;align-items:center;margin:4px 0}
+.row label{display:flex;align-items:center;gap:4px}
+.sl{display:grid;grid-template-columns:108px minmax(0,1fr) 56px;grid-template-areas:"l r v";align-items:center;gap:6px;margin:0;min-height:20px}
+.sl .top{display:contents}
+.sl label{grid-area:l;color:#bdbdbd;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default}
+.sl output{grid-area:v;text-align:right;font-variant-numeric:tabular-nums;color:var(--muted);font-size:11px;white-space:nowrap}
+.sl input[type=range]{grid-area:r;width:100%;height:14px;margin:0;accent-color:#bbb}
+.hint{color:var(--muted);font-size:11px;margin:4px 0;white-space:normal}
+.hint.help{display:none}body.help .hint.help{display:block}
+.warn{color:var(--warn)}
+#film{grid-column:2;grid-row:3;background:var(--panel);border-top:1px solid #111}
+#film>summary{list-style:none;cursor:pointer;padding:3px 10px;color:var(--muted);font-size:11.5px;user-select:none}
+#film>summary::-webkit-details-marker{display:none}
+#film>summary::before{content:"▸ "}#film[open]>summary::before{content:"▾ "}
+.tablewrap{overflow:auto;max-height:26vh;padding:0 6px 6px}
+table{border-collapse:collapse;width:100%;font-size:11.5px}
+th{font-weight:600;color:var(--muted);text-align:left;padding:3px 5px;font-size:11px;white-space:nowrap;position:sticky;top:0;background:var(--panel)}
+td{padding:1px 5px;border-top:1px solid var(--line);white-space:nowrap}
+tr.cur td{background:#34393b}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:-1px}
+input.num{width:58px;font-variant-numeric:tabular-nums;height:20px}
+input.num.s{width:52px}
+.nm{max-width:160px;overflow:hidden;text-overflow:ellipsis}
+.rm{border:0;background:transparent;color:var(--muted);cursor:pointer;font-size:14px;line-height:1}
+#drop{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(5,6,10,.78);color:#fff;font-size:15px;z-index:5}
+body.dragging #drop{display:flex}
+#exportimg{max-width:100%;margin-top:6px;border-radius:4px;display:none}
+.badge.on{background:#2f5f3a;color:#d9f5df;border-color:#3f7f4d}
+.badge{display:inline-block;padding:0 6px;border-radius:99px;background:var(--field);border:1px solid var(--line);color:var(--muted);font-size:11px}
+a.dl{color:var(--accent)}
+#serlist>*{font-size:11.5px}
+@media (max-width:760px){.app{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:auto minmax(260px,55vh) auto auto auto;height:auto}body{overflow:auto}#stage,#film{grid-column:1}#panel{grid-column:1;grid-row:4;border-left:0}#left{grid-column:1;grid-row:5;border-right:0}#film{grid-row:3}}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top">
+    <h1>Finsternis-Fusion</h1>
+    <div class="tabs" role="group" aria-label="Ansicht">
+      <button data-view="result" aria-pressed="true">Ergebnis</button>
+      <button data-view="weights" aria-pressed="false">Zonen</button>
+      <button data-view="frame" aria-pressed="false">Einzelbild</button>
+      <button data-view="align" aria-pressed="false">Ausrichtung</button>
+    </div>
+    <label>Zoom <select id="zoom"><option value="fit">Einpassen</option><option value="1">100 %</option><option value="2">200 %</option></select></label>
+    <label><input type="checkbox" id="guides" checked> Hilfslinien</label>
+    <label title="Fusion und Entwicklung auf der Grafikkarte rechnen (WebGPU)"><input type="checkbox" id="usegpu" checked> <span class="badge" id="gpuinfo">…</span></label>
+    <label title="Erklärtexte in den Bedienfeldern einblenden"><input type="checkbox" id="helpt"> Hilfe</label>
+    <button class="btn ic" id="togglepanel" title="Seitenleisten ein- und ausblenden (Taste Tab)" aria-label="Seitenleisten ein- und ausblenden">▤</button>
+    <span class="spin" id="busy" hidden></span>
+  </div>
+  <aside id="left" class="side">
+    <details class="pn" data-k="datei" open><summary>Datei / Serien</summary><div class="pb">
+      <div class="row"><button class="btn primary" id="pick" title="RAW-, TIFF- oder JPEG-Dateien öffnen">Öffnen…</button><button class="btn" id="demo" title="Eine künstliche Belichtungsreihe">Demo</button><button class="btn" id="demo3" title="Drei künstliche Serien, eine mit Diamantring">Demo ×3</button></div>
+      <input type="file" id="file" multiple hidden accept=".cr3,.cr2,.crw,.dng,.arw,.nef,.nrw,.orf,.raf,.rw2,.pef,.srw,.png,.jpg,.jpeg,.webp,.tif,.tiff">
+      <div class="kv"><label for="work">Arbeitsauflösung</label><select id="work"><option value="1000">1000 px</option><option value="1400" selected>1400 px</option><option value="1800">1800 px</option><option value="2400">2400 px</option><option value="3200">3200 px</option><option value="99999">RAW halbe Größe</option></select></div>
+      <div class="kv"><label for="perser">Bilder je Serie</label><input type="number" id="perser" value="7" min="1" max="20" step="1"></div>
+      <div class="kv"><label for="curve" title="Tonkurve von TIFF/PNG/JPEG">Kurve TIFF/JPEG</label><select id="curve"><option value="auto" selected>automatisch</option><option value="srgb">sRGB</option><option value="g22">Gamma 2,2</option><option value="g18">Gamma 1,8</option><option value="linear">linear</option></select></div>
+      <p class="hint help">RAW-Dateien (CR3 u. a.) oder TIFF/PNG/JPEG, auch per Ziehen ins Bild. Mehrere Serien auf einmal wählen: Sie werden nach Aufnahmezeit sortiert und in Gruppen zu „Bilder je Serie“ aufgeteilt. RAW wird linear und ohne Weißabgleich gelesen, damit Übersteuerung pro Farbkanal erkannt wird.</p>
+      <p class="hint help" id="demohint"></p>
+      <div id="fs-series" hidden>
+        <div class="sub">Serien</div>
+        <div id="serlist"></div>
+        <div class="row"><button class="btn primary" id="sercalc" title="Alle Serien fusionieren und auf die Korona ausrichten">Serien berechnen</button></div>
+        <div class="row"><label><input type="checkbox" id="seruse"> kombinieren</label><select id="sermode" aria-label="Korona-Kombination"><option value="mean" selected>Mittelwert</option><option value="median">Median</option></select></div>
+        <p class="hint help">Jede Serie wird einzeln zu HDR fusioniert, dann auf die Korona ausgerichtet (Verschiebung und Drehung) und in Zone B gemittelt. Zone A (Rand, Protuberanzen) kommt aus der bearbeiteten Serie. Serien mit Streulicht (Diamantring) werden erkannt und nicht gemittelt.</p>
+      </div>
+    </div></details>
+    <details class="pn grow" data-k="historie" open><summary>Historie</summary><div class="pb">
+      <div class="row"><button class="btn" id="undo" title="Rückgängig (Strg+Z)">↶ Zurück</button><button class="btn" id="redo" title="Wiederholen (Strg+Umschalt+Z)">↷ Vor</button><button class="btn" id="histclear" title="Historie leeren, aktuellen Stand behalten">Leeren</button></div>
+      <ol id="hist" aria-label="Bearbeitungsschritte"></ol>
+    </div></details>
+    <details class="pn" data-k="info" id="info" open><summary>Info</summary><div class="pb"><dl>
+      <dt>Bilder</dt><dd id="i_img">–</dd>
+      <dt>Größe</dt><dd id="i_size">–</dd>
+      <dt>Serien</dt><dd id="i_ser">–</dd>
+      <dt>Rechner</dt><dd id="i_dev">–</dd>
+      <dt>Fusion</dt><dd id="i_time">–</dd>
+      <dt>Entwicklung</dt><dd id="i_tone">–</dd>
+      <dt>Laden</dt><dd id="i_load">–</dd>
+      <dt>Mond</dt><dd id="i_moon">–</dd>
+      <dt>Rand</dt><dd id="i_limb">–</dd>
+      <dt>Abplattung</dt><dd id="i_ell">–</dd>
+      <dt>Weißabgl.</dt><dd id="i_wb">–</dd>
+      <dt>Meldung</dt><dd id="status" class="msg">Starte…</dd>
+    </dl></div></details>
+  </aside>
+  <div id="stage"><div id="wrap"><canvas id="cv"></canvas><canvas id="ov"></canvas></div><div id="drop">Dateien hier ablegen</div></div>
+  <details id="film" open><summary>Bilder und Belichtungen</summary><div class="tablewrap">
+    <table id="ftable">
+          <thead><tr><th></th><th>Datei</th><th>Zeit (s)</th><th>EV±</th><th>rel. EV</th><th>Mess-Δ</th><th>Δt (s)</th><th>Zone A</th><th>Zone B</th><th>dx</th><th>dy</th><th>Ref.</th><th>Ansicht</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+  </div></details>
+  <aside id="panel" class="side">
+    <details class="pn" data-k="entwicklung" open><summary>Entwicklung</summary><div class="pb">
+      <div class="row"><button class="btn" id="autoev">Auto-Belichtung</button><label title="Mondscheibe schwarz maskieren"><input type="checkbox" id="black" checked> Mond schwarz</label></div>
+      <div id="sl-tone"></div>
+    </div></details>
+    <details class="pn" data-k="fusion" open><summary>Fusion</summary><div class="pb">
+      <div id="sl-merge"></div>
+      <div class="row"><label title="Belichtungsstufen aus den Bilddaten statt nur aus EXIF"><input type="checkbox" id="meas" checked> EV aus Bilddaten messen</label></div>
+      <div class="kv"><label for="wbmode">Weißabgleich</label><select id="wbmode"><option value="ref" selected>wie Referenzbild</option><option value="day">Tageslicht</option><option value="each">pro Bild</option></select></div>
+      <p class="hint" id="wbinfo"></p>
+      <p class="hint help">Zone A (innerhalb von „Übergang ab“) nutzt nur die A-Bilder der Tabelle, Zone B (außerhalb von „Übergang bis“) die B-Bilder. Abstände in Mondradien ab Mondrand. „Weißabgleich wie Referenzbild“ nimmt den Kamera-Weißabgleich des Referenzbilds für alle Bilder.</p>
+    </div></details>
+    <details class="pn" data-k="mond" open><summary>Mond</summary><div class="pb">
+      <div class="row"><button class="btn" id="fitmoon">Mond suchen</button><button class="btn" id="clickmoon">Mitte anklicken</button></div>
+      <div class="row"><label title="Erlaubt eine leicht elliptische Mondscheibe; bei tiefem Sonnenstand staucht die Refraktion das Bild senkrecht"><input type="checkbox" id="ellipse" checked> Abplattung zulassen</label></div>
+      <div id="sl-moon"></div>
+    </div></details>
+    <details class="pn" data-k="ausrichtung"><summary>Ausrichtung</summary><div class="pb">
+      <div class="row"><button class="btn primary" id="align">Ausrichten</button><button class="btn" id="zero">Zurücksetzen</button></div>
+      <div class="kv"><label for="alignmode">Bereich</label><select id="alignmode"><option value="all">ganzes Bild</option><option value="annulus">Mondrandring</option></select></div>
+      <div id="sl-align"></div>
+      <p class="hint" id="alignmsg"></p>
+    </div></details>
+    <details class="pn" data-k="export"><summary>Export</summary><div class="pb">
+      <div class="row"><button class="btn" id="exppng">PNG</button><button class="btn" id="exptif">TIFF 16</button><button class="btn" id="exptif32" title="Lineare HDR-Fusion als 32-Bit-Gleitkomma-TIFF">TIFF 32 lin.</button><button class="btn" id="expjson" title="Einstellungen, Info und Historie als JSON speichern und kopieren">JSON</button></div>
+      <p class="hint help">Export in der Arbeitsauflösung. PNG und TIFF 16 enthalten das entwickelte Ergebnis, TIFF 32 die lineare HDR-Fusion zur Weiterbearbeitung. Alle Exporte enthalten die Einstellungen, das Info-Feld und die Historie als JSON (TIFF: Bildbeschreibung, PNG: Textfeld „Description“). Wird ein Download blockiert, hilft ein Rechtsklick auf die Vorschau oder die lokal gespeicherte HTML-Datei.</p>
+      <img id="exportimg" alt="Exportvorschau">
+      <textarea id="jsonout" readonly rows="4" style="display:none;width:100%;margin-top:6px;background:var(--field);color:var(--ink);border:1px solid var(--line);border-radius:4px;font:11px ui-monospace,monospace"></textarea>
+    </div></details>
+  </aside>
+</div>

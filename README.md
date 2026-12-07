@@ -1,3 +1,90 @@
-# sofi_fotos
+# Sonnenfinsternis 12.08.2026 – Belichtungsreihen fusionieren
 
-Sonnenfinsternis 12.08.2026: Belichtungsreihen fusionieren.
+Werkzeuge, um die Belichtungsreihen der totalen Sonnenfinsternis vom 12.08.2026
+(Standort 2 km östlich Leciñena, Spanien, Sonne ≈ 6° hoch) zu einem Bild zu
+verrechnen: sauberer Mondrand mit Protuberanzen und Chromosphäre, maximale
+Dynamik, Korona über viele Blendenstufen.
+
+Aufnahme: Canon EOS 90D (CR3), 300 mm, feste Montierung ohne Nachführung,
+mehrere Serien à 7 Belichtungen über die Totalität.
+
+## Inhalt
+
+| Pfad | Was |
+|------|-----|
+| `tool/finsternis-fusion.html` | **Finsternis-Fusion v2.7**: interaktives Tool, eine einzige HTML-Datei ohne Internet-Abhängigkeit (gebaut). |
+| `tool/src/` | Quellen des Tools: `app.js`, `head.html`, `vendor/` (pako, UTIF, LibRaw-WASM + Worker). |
+| `scripts/build.py` | Baut die HTML aus `tool/src/` (`--check` prüft, ob sie aktuell ist). |
+| `scripts/serve.py`, `start-tool.bat` | Startet das Tool lokal mit den Headern, die die RAW-Dekodierung braucht. |
+| `tests/tool_regression.js` | Regressionstest mit den eingebauten Beispieldaten (Ausrichtung, Mond, Belichtung, CPU = GPU). |
+| `docs/code-review.md` | Review-Befunde und was davon erledigt ist. |
+| `THIRD_PARTY_LICENSES.md` | Lizenzen der eingebetteten Bibliotheken. |
+| `docs/bilder/` | Screenshot des Layouts. |
+
+## Finsternis-Fusion (Browser-Tool)
+
+**Start: `start-tool.bat` doppelklicken** (oder `python scripts/serve.py`). Das öffnet
+`http://127.0.0.1:8765/finsternis-fusion.html` in Chrome oder Edge. Dann die RAW-Dateien einer
+oder mehrerer Serien hineinziehen. Alles läuft lokal; LibRaw (WASM), UTIF und pako sind eingebettet.
+
+Warum der kleine Server: Die LibRaw-WASM rechnet mit Threads und braucht dafür geteilten Speicher
+(`SharedArrayBuffer`). Den gibt der Browser nur frei, wenn die Seite mit den Headern
+`Cross-Origin-Opener-Policy: same-origin` und `Cross-Origin-Embedder-Policy: require-corp`
+kommt. Per Doppelklick auf die HTML (file://) fehlen sie; RAW-Dateien werden dann mit einer
+Fehlermeldung abgelehnt (bis v2.6 blieb die Dekodierung stumm hängen). TIFF, JPEG und PNG gehen auch so.
+
+Getestet mit CR3 der EOS 90D (zwei Serien à 7 Bilder, 1/250–1/4 s): Dekodierung,
+Belichtungsdaten, Ausrichtung, Mondfit (Abplattung 1,7 %) und Serien-Kombination laufen.
+
+![Layout](docs/bilder/layout-v2.3.png)
+
+**Ablauf**
+
+1. **Laden**: Dateien werden nach Namen sortiert und in Serien à 7 (einstellbar) geteilt.
+   RAW wird linear, ohne Weißabgleich und ohne Farbmatrix dekodiert (LibRaw halbe Größe);
+   Clipping wird pro Rohkanal erkannt, danach gemeinsamer Weißabgleich und Farbmatrix.
+2. **Ausrichten**: benachbarte Belichtungen paarweise im Log-Raum (belichtungsunabhängig),
+   Bildpyramide + Lucas-Kanade-Subpixel; Verschieben bikubisch (Catmull-Rom, ohne Überschwingen).
+3. **Belichtung messen**: Verhältnisse benachbarter Bilder aus den Bilddaten (Median), EXIF als Startwert.
+4. **Mond finden**: dunkle runde Region, dann Randkante subpixelgenau auf radialen Strahlen,
+   robuster Kreis- bzw. Ellipsenfit (Refraktions-Abplattung).
+5. **Fusion in Zonen**: Zone A (Mondrand, Protuberanzen) aus den kurzen Belichtungen,
+   Zone B (Korona) aus allen; weicher Übergang zwischen `d0` und `d1` (in Mondradien).
+   HDR-Gewicht ∝ Belichtung^k mit weichen Schwellen `lo`/`hi`.
+6. **Serien-Modus**: jede weitere Serie wird einzeln fusioniert, an der Korona mit Drehung
+   und Versatz auf die bearbeitete Serie registriert und in Zone B gemittelt (Mittel oder Median).
+   Serien mit Streulicht am Rand (Diamantring) werden automatisch ausgelassen.
+7. **Entwicklung**: Belichtung, Schwarzpunkt, asinh-Kompression, Gamma, Sättigung,
+   radiale Angleichung um die Sonnenmitte (Stärke `alpha`), optional schwarze Mondscheibe.
+8. **Export**: PNG, 16-Bit-TIFF, 32-Bit-Float-TIFF (linear) und JSON mit allen Parametern.
+   Das JSON steckt auch im TIFF-Tag `ImageDescription` bzw. im PNG-`tEXt` „Description“.
+
+Fusion und Entwicklung laufen per WebGPU auf der Grafikkarte (sonst auf dem Prozessor),
+RAW-Dekodierung und Verschieben parallel in Web Workern. Gerechnet wird in einer
+Arbeitsauflösung (bis „RAW halbe Größe“).
+
+**Grenzen**: Die volle Sensorauflösung ist im Browser nicht machbar; dafür ist ein Skript
+geplant, das die exportierten JSON-Parameter auf die Original-CR3s anwendet.
+
+## Entwicklung
+
+- Quellen in `tool/src/` ändern, dann `python scripts/build.py`; die gebaute HTML mit einchecken.
+- Test: `python scripts/serve.py --kein-browser` starten, dann `node tests/tool_regression.js`
+  (braucht Node und `npm i playwright`; ohne GPU rechnet Chromium per SwiftShader).
+  Geprüft werden Ausrichtung < 0,1 px, Mond < 0,1 px, Belichtungsfaktoren < 1 %, CPU = GPU
+  und der Fallback bei überbelichteten Pixeln.
+
+## JSON-Parameter (Kurzreferenz)
+
+| Feld | Bedeutung |
+|------|-----------|
+| `version` | Tool-Version |
+| `arbeitsaufloesung` | `[B, H]` der Rechenauflösung im Tool |
+| `quelle` | Quellgröße, `halbeGroesse` (LibRaw half_size), `faktorZuQuelle` (Quellpixel je Arbeitspixel) |
+| `farbe` | `weissabgleich` (R, G, B relativ zu G), `matrix` (Kamera → sRGB linear) |
+| `mond` | `cx`, `cy`, `r` (Arbeitspixel), `abplattung`, `grosseAchseGrad` |
+| `sonnenmitte` | Versatz der Sonnen- zur Mondmitte (Arbeitspixel) |
+| `referenzbild` | Index des Referenzbilds (nach Belichtung sortiert) |
+| `parameter` | `lo`, `hi`, `k`, `d0`, `d1`, `ev`, `bp`, `ks`, `gam`, `alpha`, `sat` … |
+| `bilder[]` | je Bild: `datei`, `t`, `evc`, `belichtungGemessen`, `zoneA`, `zoneB`, `dx`, `dy` |
+| `serien[]` | je Serie: `dateien`, `verwendet`, `drehungGrad`, `versatz`, `helligkeit`, `mond` |
