@@ -4,7 +4,7 @@ Review vom 07.12.2026, ausführlicher Bericht als Claude-Dokument:
 <https://claude.ai/artifact/7PRikuvmMrnmak6nM8WVaP>
 
 Diese Datei fasst die Befunde zusammen und hält fest, was davon in der
-eingecheckten Version (`tool/finsternis-fusion.html`, jetzt v2.7) erledigt ist.
+eingecheckten Version (`tool/finsternis-fusion.html`, jetzt v2.8) erledigt ist.
 
 ## Hohe Priorität: Korrektheit
 
@@ -49,6 +49,17 @@ eingecheckten Version (`tool/finsternis-fusion.html`, jetzt v2.7) erledigt ist.
 | Lizenzhinweise fehlten. | `THIRD_PARTY_LICENSES.md`. |
 | `computeSeries`: Fehler vor dem `try` sperrten die Oberfläche dauerhaft. | Verschieben und Referenz-Fusion liegen jetzt im `try`. |
 | (beim CR3-Test gefunden) Info-Feld zeigte nach „Serien berechnen“ den Mond der letzten Serie. | `moonInfo` wird mit gesichert und wiederhergestellt. |
+
+## Fehler in v2.0–v2.7: RAW nicht linear (behoben in v2.8)
+
+Beim Vergleich Tool gegen rawpy mit echten CR3 aufgefallen: `RAW_OPTS.gamm` war `[1,1]`. Der
+WASM-Wrapper erwartet wie LibRaw `params.gamm[6]` sechs Werte und übergeht ein kürzeres Feld
+**stillschweigend**; LibRaw wendet dann die Standardkurve BT.709 (Exponent 0,45, Steigung 4,5) an.
+Alle RAW-Daten im Tool waren dadurch gammakodiert statt linear. Folgen: HDR-Fusion und
+Belichtungsverhältnisse falsch (die gemessenen Faktoren fingen nur einen Teil auf), Korona zu hell
+und zu flach, Clip-Grenze effektiv bei einem anderen Rohwert. Fix: `gamm:[1,1,0,0,0,0]`; seitdem
+stimmen die dekodierten Pixel exakt (0 Digit) mit rawpy überein. Test: `tests/raw_linear_check.py`.
+Einstellungen aus v2.7 (Belichtung, Kompression, Radialausgleich) passen deshalb nicht mehr 1:1.
 
 ## Offene Punkte (Stand 07.12.2026)
 

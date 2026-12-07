@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.7';
+const VERSION='2.8';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -85,8 +85,11 @@ async function decodeRawParallel(files,onDone){
 /* RAW ohne Weißabgleich und ohne Farbmatrix: Clipping wird pro Rohkanal erkannt,
    Weißabgleich und Matrix folgen danach gemeinsam für alle Bilder in Gleitkomma.
    adjustMaximumThr:0 hält den Weißpunkt fest auf dem Sättigungswert der Kamera; mit dem LibRaw-Standard 0,75
-   würde er pro Bild auf das hellste Pixel gesetzt, sobald dieses über 75 % liegt (Skalierung und Clip-Erkennung schwanken). */
-const RAW_OPTS={halfSize:true,outputBps:16,gamm:[1,1],noAutoBright:true,useCameraWb:false,useAutoWb:false,userMul:[1,1,1,1],outputColor:0,userQual:0,highlight:0,adjustMaximumThr:0};
+   würde er pro Bild auf das hellste Pixel gesetzt, sobald dieses über 75 % liegt (Skalierung und Clip-Erkennung schwanken).
+   gamm braucht alle sechs Werte wie LibRaw params.gamm[6]: Der WASM-Wrapper übergeht ein kürzeres Feld stillschweigend
+   und wendet dann die Standardkurve BT.709 (0,45/4,5) an. Bis v2.7 waren die RAW-Daten dadurch NICHT linear
+   (geprüft gegen rawpy/LibRaw mit gamma=(1,1): mit sechs Werten stimmen die Pixel exakt überein). */
+const RAW_OPTS={halfSize:true,outputBps:16,gamm:[1,1,0,0,0,0],noAutoBright:true,useCameraWb:false,useAutoWb:false,userMul:[1,1,1,1],outputColor:0,userQual:0,highlight:0,adjustMaximumThr:0};
 function normMul(a){
   if(!a||!(a[1]>0))return null;
   const r=[a[0]/a[1],1,a[2]/a[1]];
