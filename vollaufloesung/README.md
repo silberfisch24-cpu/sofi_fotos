@@ -106,7 +106,7 @@ Geprüft gegen lensfun selbst (lensfunpy): Vignettierung ≤ 0,005 %, Farbquerfe
 
 Die Sonne stand nur ≈ 6° hoch. Die Luft bricht Blau dort stärker als Rot (atmosphärische Dispersion):
 Am Mondrand liegen Blau und Rot einige Bogensekunden gegeneinander versetzt, entlang der Senkrechten.
-Das ist ein gleichmäßiger Versatz über das ganze Bild, keine radiale Skalierung, und es steht in keinem
+Das ist ein nahezu gleichmäßiger Versatz über das ganze Bild (Grenzen siehe unten), keine radiale Skalierung, und es steht in keinem
 Objektivprofil. Das Skript misst ihn deshalb **pro Serie am Mondrand**:
 
 1. Alle Bilder der Serie schnell in halber Größe dekodieren, mit Objektivkorrektur und mit Rot/Blau auf die
@@ -122,6 +122,25 @@ Gemessen an den beiden Testserien (volle Auflösung): Rot (−0,29, +0,85) px un
 Rot (−0,44, +0,95) px und Blau (+0,35, −0,65) px in Serie 2, jeweils ±0,11 px. Der Abstand Rot–Blau beträgt
 ≈ 1,8 px ≈ 3,9″. Die Abschätzung nach der Brechzahl der Luft (Ciddor) für 6° Höhe, ≈ 970 hPa und 30 °C
 liefert für die Bandmitten 465 nm und 600 nm ≈ 4,6″. Nach der Korrektur bleibt im Halbbild ≤ 0,2 px übrig.
+Plausibilitätsprüfung im Protokoll: Dispersion und Refraktions-Abplattung wirken beide entlang der Senkrechten,
+die Richtung Blau→Rot muss also mit der kleinen Achse der Mondellipse übereinstimmen (`richtung_grad`,
+`kleine_achse_grad`, `abweichung_grad` unter `farbversatz`). An den Testserien: Blau→Rot 106° bzw. 116°,
+kleine Achse 83° bzw. 87°, also 23° bzw. 30° Abweichung. Das ist mehr als die Messunsicherheit der Richtung
+(≈ 5°). Mögliche Ursachen: ein Rest-Querfarbfehler, den das Lensfun-Profil (mit einer anderen Kamera erstellt)
+nicht abbildet und der radial von der Bildmitte zum Mond wirkt, oder ein systematischer Fehler der
+Ellipsenachse (die Abplattung ist nur 1–2 % groß und schwankt zwischen den Serien). Die Korrektur selbst ist
+davon nicht betroffen: Sie verschiebt um den gemessenen Vektor, unabhängig von seiner Ursache.
+
+Grenzen der Korrektur:
+- **Feldabhängigkeit:** Die Dispersion wächst mit der Refraktion, also zum Horizont hin. Über den Bereich der
+  Korona (±0,5° um den Mond) ändert sich der Versatz bei 6° Sonnenhöhe um etwa ±8 %, bis zum oberen und
+  unteren Bildrand (±1,4°) um etwa ±20 %. Gemessen wird am Mondrand; in der Korona bleibt ein Rest von
+  ≲ 0,1 px gegen Grün.
+- **Bandbreite:** Jeder Farbkanal ist breitbandig (≈ 80–100 nm). Innerhalb eines Kanals ist das Bild deshalb
+  ebenfalls senkrecht verschmiert, geschätzt über die Kanalbreite etwa 1 px in Blau und 0,5 px in Rot (volle
+  Auflösung). Eine Verschiebung je Kanal korrigiert nur
+  die Lage der Kanäle zueinander, nicht diese Verschmierung.
+
 Am Rand steht auch die rote Chromosphäre. Sie ist echt und liegt nur auf einer Seite, der robuste Kreisfit
 gewichtet sie deshalb herunter.
 

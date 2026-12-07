@@ -300,11 +300,28 @@ def probe_dispersion(K, files, korr, p, F_out, half, demosaic, threads, ellipse,
             continue
         res = {'R': (2 * d['dR'][0], 2 * d['dR'][1]), 'B': (2 * d['dB'][0], 2 * d['dB'][1]),
                'sR': 2 * d['sR'], 'sB': 2 * d['sB'], 'n': d['n'], 'N': d['N'], 'bild': f['name']}
+        res.update(richtung_dispersion(res, moon))
         log(f'{label}: Farbversatz am Mondrand ({f["name"]}, {d["n"]}/{d["N"]} Strahlen): Rot ({res["R"][0]:+.2f}, {res["R"][1]:+.2f}) '
-            f'±{res["sR"]:.2f} px, Blau ({res["B"][0]:+.2f}, {res["B"][1]:+.2f}) ±{res["sB"]:.2f} px gegen Grün (volle Auflösung)')
+            f'±{res["sR"]:.2f} px, Blau ({res["B"][0]:+.2f}, {res["B"][1]:+.2f}) ±{res["sB"]:.2f} px gegen Grün (volle Auflösung)'
+            + (f'; Richtung Blau→Rot {res["richtung_grad"]:.0f}°, kleine Ellipsenachse {res["kleine_achse_grad"]:.0f}° '
+               f'(Abweichung {res["abweichung_grad"]:.0f}°)' if res.get('kleine_achse_grad') is not None else ''))
         return res
     log(f'{label}: Farbversatz nicht messbar (kein Bild mit sauberem Mondrand)')
     return None
+
+
+def richtung_dispersion(d, moon):
+    """Plausibilität: Atmosphärische Dispersion und Refraktions-Abplattung wirken beide entlang der Senkrechten.
+    Die Richtung Blau→Rot sollte daher (bis auf das Vorzeichen) mit der kleinen Achse der Mondellipse
+    übereinstimmen. Winkel in Bildkoordinaten (x nach rechts, y nach unten), modulo 180°."""
+    vx, vy = d['R'][0] - d['B'][0], d['R'][1] - d['B'][1]
+    out = {'richtung_grad': math.degrees(math.atan2(vy, vx)) % 180, 'kleine_achse_grad': None, 'abweichung_grad': None}
+    q = moon.get('q') or 1.0
+    if q < 0.998:      # erst ab 0,2 % Abplattung ist die Achse sinnvoll bestimmt
+        ka = ((moon.get('phi') or 0) + 90) % 180
+        dw = abs(out['richtung_grad'] - ka) % 180
+        out.update(kleine_achse_grad=ka, abweichung_grad=min(dw, 180 - dw))
+    return out
 
 
 def messe_dispersion(al_i, moon, A_inv, F, hi):

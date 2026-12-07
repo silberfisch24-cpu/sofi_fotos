@@ -315,10 +315,15 @@ def profil(exif, W, H, half, lcp=None, lensfun=None, quelle='auto'):
                     out['hinweis'].append(f'LCP für Cropfaktor {crop_k:g}, auf diesen Sensor umgerechnet')
 
                 def geo(P):
+                    # Adobe-Modell (wie RawTherapee lcp.cc, prepareParams): Brennweite in Einheiten von
+                    # Dmax = max(B, H), die optische Mitte aber getrennt auf Breite bzw. Höhe bezogen:
+                    # x0 = ImageXCenter·B, y0 = ImageYCenter·H. Das Kalibrierbild hat dasselbe
+                    # Seitenverhältnis wie unser Bild (Profil für diesen Sensortyp bzw. dieses Format).
                     fxn = P['fxn'] if P['fxn'] > 0 else focal / long_k
                     fyn = P['fyn'] if P['fyn'] > 0 else fxn
-                    s = long_k / pix                     # mm des Kalibrierbilds → unsere Pixel
-                    return dict(x0=cx + (P['x0n'] - 0.5) * s, y0=cy + (P['y0n'] - 0.5) * s, fx=fxn * s, fy=fyn * s)
+                    s = long_k / pix                     # Dmax des Kalibrierbilds in unseren Pixeln
+                    sw, sh = s * W / max(W, H), s * H / max(W, H)
+                    return dict(x0=cx + (P['x0n'] - 0.5) * sw, y0=cy + (P['y0n'] - 0.5) * sh, fx=fxn * s, fy=fyn * s)
                 vs = [e for e in ents if e['vign'] is not None and not math.isnan(e['av'])]
                 if vs:
                     dmax = {}

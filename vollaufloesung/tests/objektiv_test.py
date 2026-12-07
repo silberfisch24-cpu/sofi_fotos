@@ -99,6 +99,16 @@ with tempfile.TemporaryDirectory() as td:
           and pl['vign']['k'] == [-12.0, 30.0, 0.0] and abs(pl['tca']['rot'][0] - 0.99985) < 1e-12
           and abs(pl['tca']['rot'][2] - 0.99985 * -2.0) < 1e-12 and abs(pl['tca']['blau'][0] - 1.0001) < 1e-12)
     check('LCP lesen', bool(ok), f'fx {pl["vign"]["fx"]:.1f} px (soll {fx_soll:.1f}), k {pl["vign"]["k"]}, Rot a0/a2 {pl["tca"]["rot"][0]}/{pl["tca"]["rot"][2]}')
+    # Optische Mitte außerhalb der Bildmitte: x0 = ImageXCenter·B, y0 = ImageYCenter·H (nicht ·Dmax)
+    path2 = os.path.join(td, 'mitte.lcp')
+    with open(path2, 'w', encoding='utf-8') as f:
+        f.write(lcp.replace('<stCamera:ImageXCenter>0.5<', '<stCamera:ImageXCenter>0.53<')
+                   .replace('<stCamera:ImageYCenter>0.5<', '<stCamera:ImageYCenter>0.46<'))
+    pm = O.profil(dict(ex, pixel_mm=pix), W, H, False, lcp=path2, quelle='lcp')
+    x0s, y0s = (W - 1) / 2 + 0.03 * W, (H - 1) / 2 - 0.04 * H
+    dm = max(abs(pm[k][q] - v) for k in ('vign', 'tca') for q, v in (('x0', x0s), ('y0', y0s)))
+    check('LCP optische Mitte (B bzw. H)', dm < 0.02 * 1e-2 * W, f'x0 {pm["vign"]["x0"]:.2f} (soll {x0s:.2f}), '
+          f'y0 {pm["vign"]["y0"]:.2f} (soll {y0s:.2f}, mit Dmax wäre es {(H - 1) / 2 - 0.04 * W:.2f})')
 
 # ---------------------------------------------------------------- 3. Bayer-Mosaik mit verschobenem Rot/Blau
 import kerne as K  # noqa: E402
