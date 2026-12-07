@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+# Bilddaten und Ergebnisse nicht einchecken
+*.CR3
+*.cr3
+*.tif
+*.tiff
+ausgabe/
+cache/
