@@ -48,6 +48,9 @@ TIFF/PNG, in dem das JSON steckt) auf die Original-RAWs an, in voller Sensoraufl
 | `--serien json\|alle\|keine` | Serien wie im Tool gewählt, alle im Ordner gefundenen Serien, oder nur die bearbeitete Serie |
 | `--mittelung json\|mittel\|median` | Mittelung der Korona (Zone B) über die Serien |
 | `--neu-ausrichten` | Versätze nicht aus dem JSON übernehmen, sondern ganz neu suchen |
+| `--objektiv auto\|lcp\|lensfun\|aus` | Vignettierung und Farbquerfehler aus dem Objektivprofil (siehe unten), Standard `auto` |
+| `--lcp DATEI` / `--lensfun DATEI` | bestimmtes Adobe-LCP- bzw. Lensfun-XML statt automatischer Wahl |
+| `--farbversatz auto\|messen\|aus` | Farbversatz Rot/Blau gegen Grün am Mondrand messen und vor dem Demosaicing korrigieren |
 | `--flat F1.CR3 …` / `--flat-dark D1.CR3 …` | Flat-Korrektur (siehe unten) |
 | `--mondkante 1.5` | weiche Kante der schwarzen Mondscheibe in Pixeln |
 | `--threads N`, `--cache ORDNER` | Rechenkerne, Ordner für Zwischenergebnisse (wird am Ende gelöscht) |
@@ -76,11 +79,76 @@ aus dem JSON unverändert.
 Umrechnung der Koordinaten: `X = (x + 0,5)·F − 0,5`. Dabei ist F = `faktorZuQuelle` aus dem JSON;
 hat das Tool aus „RAW halbe Größe“ gerechnet, kommt noch ×2 dazu.
 
+## Objektivkorrektur ohne Flat (ab Version 1.2)
+
+Das Objektiv wird aus den EXIF-Daten gelesen (bei der 90D aus den CR3-Boxen `CMT1`/`CMT2`): Name, Brennweite,
+Blende und Pixelabstand. Dazu sucht das Skript ein Profil:
+
+1. **Adobe-LCP**, wenn Lightroom oder Camera Raw installiert ist (`%ProgramData%\Adobe\CameraRaw\LensProfiles\1.0`,
+   `%AppData%\…`, unter macOS `/Library/Application Support/…`), oder mit `--lcp` angegeben.
+2. Sonst **Lensfun**: Für das EF 70-300mm f/4-5.6L IS USM liegt der Auszug aus der Lensfun-Datenbank bei
+   (`objektive/lensfun_auszug.xml`, CC BY-SA 3.0). Andere Objektive: ganze Lensfun-XML mit `--lensfun`.
+
+Daraus wird korrigiert:
+
+- **Vignettierung**: Bild / V(r) mit V = 1 + k1·r² + k2·r⁴ + k3·r⁶, auf den Rohkanälen vor der Fusion.
+  Bei 300 mm und f/8 macht das in der Bildecke ×1,10 aus. Ein Flat (`--flat`) hat Vorrang.
+- **Farbquerfehler des Objektivs**: Rot und Blau sind gegenüber Grün radial skaliert (300 mm: in der Ecke
+  Rot −1,0 px, Blau −0,6 px). Korrigiert wird auf den Bayer-Rohdaten **vor** dem Demosaicing:
+  Die Rot- und Blau-Photosites werden neu abgetastet (bikubisch in ihrer Teilebene), dann demosaikt LibRaw.
+  Nach dem Demosaicing ginge das nicht mehr sauber, weil AHD die Kanten von Rot und Blau an Grün angleicht
+  und dabei Farbsäume erzeugt.
+
+Geprüft gegen lensfun selbst (lensfunpy): Vignettierung ≤ 0,005 %, Farbquerfehler ≤ 0,001 px Abweichung
+(`tests/objektiv_test.py`).
+
+## Farbversatz durch die Atmosphäre
+
+Die Sonne stand nur ≈ 6° hoch. Die Luft bricht Blau dort stärker als Rot (atmosphärische Dispersion):
+Am Mondrand liegen Blau und Rot einige Bogensekunden gegeneinander versetzt, entlang der Senkrechten.
+Das ist ein nahezu gleichmäßiger Versatz über das ganze Bild (Grenzen siehe unten), keine radiale Skalierung, und es steht in keinem
+Objektivprofil. Das Skript misst ihn deshalb **pro Serie am Mondrand**:
+
+1. Alle Bilder der Serie schnell in halber Größe dekodieren, mit Objektivkorrektur und mit Rot/Blau auf die
+   Mitte jedes 2×2-Bayer-Blocks gelegt (sonst stecken ±0,5 px Photosite-Lage in der Messung).
+2. Im kürzesten Bild mit sauberem Rand den Rand je Kanal auf ≈ 1100 Strahlen suchen (wie die Mondsuche,
+   aber ohne Weißabgleich, je Rohkanal) und je Kanal einen robusten Kreis anpassen.
+3. Versatz = Kreismitte Rot bzw. Blau minus Kreismitte Grün. Korrigiert wird er nur, wenn er größer ist als
+   0,1 px und als 3 Standardfehler.
+4. Beim eigentlichen Dekodieren werden die Rot- und Blau-Photosites um diesen Versatz verschoben, also auch
+   vor dem Demosaicing.
+
+Gemessen an den beiden Testserien (volle Auflösung): Rot (−0,29, +0,85) px und Blau (+0,21, −0,86) px in Serie 1,
+Rot (−0,44, +0,95) px und Blau (+0,35, −0,65) px in Serie 2, jeweils ±0,11 px. Der Abstand Rot–Blau beträgt
+≈ 1,8 px ≈ 3,9″. Die Abschätzung nach der Brechzahl der Luft (Ciddor) für 6° Höhe, ≈ 970 hPa und 30 °C
+liefert für die Bandmitten 465 nm und 600 nm ≈ 4,6″. Nach der Korrektur bleibt im Halbbild ≤ 0,2 px übrig.
+Plausibilitätsprüfung im Protokoll: Dispersion und Refraktions-Abplattung wirken beide entlang der Senkrechten,
+die Richtung Blau→Rot muss also mit der kleinen Achse der Mondellipse übereinstimmen (`richtung_grad`,
+`kleine_achse_grad`, `abweichung_grad` unter `farbversatz`). An den Testserien: Blau→Rot 106° bzw. 116°,
+kleine Achse 83° bzw. 87°, also 23° bzw. 30° Abweichung. Das ist mehr als die Messunsicherheit der Richtung
+(≈ 5°). Mögliche Ursachen: ein Rest-Querfarbfehler, den das Lensfun-Profil (mit einer anderen Kamera erstellt)
+nicht abbildet und der radial von der Bildmitte zum Mond wirkt, oder ein systematischer Fehler der
+Ellipsenachse (die Abplattung ist nur 1–2 % groß und schwankt zwischen den Serien). Die Korrektur selbst ist
+davon nicht betroffen: Sie verschiebt um den gemessenen Vektor, unabhängig von seiner Ursache.
+
+Grenzen der Korrektur:
+- **Feldabhängigkeit:** Die Dispersion wächst mit der Refraktion, also zum Horizont hin. Über den Bereich der
+  Korona (±0,5° um den Mond) ändert sich der Versatz bei 6° Sonnenhöhe um etwa ±8 %, bis zum oberen und
+  unteren Bildrand (±1,4°) um etwa ±20 %. Gemessen wird am Mondrand; in der Korona bleibt ein Rest von
+  ≲ 0,1 px gegen Grün.
+- **Bandbreite:** Jeder Farbkanal ist breitbandig (≈ 80–100 nm). Innerhalb eines Kanals ist das Bild deshalb
+  ebenfalls senkrecht verschmiert, geschätzt über die Kanalbreite etwa 1 px in Blau und 0,5 px in Rot (volle
+  Auflösung). Eine Verschiebung je Kanal korrigiert nur
+  die Lage der Kanäle zueinander, nicht diese Verschmierung.
+
+Am Rand steht auch die rote Chromosphäre. Sie ist echt und liegt nur auf einer Seite, der robuste Kreisfit
+gewichtet sie deshalb herunter.
+
 ## Flat-Korrektur
 
-Ohne Flat bleibt die Vignettierung im Bild. Sie ist zur Bildmitte zentriert, nicht zur Sonne, und
-verfälscht deshalb die radiale Angleichung der Korona. Das Skript weist darauf hin.
-Mit `--flat` (einige RAWs einer gleichmäßig hellen Fläche, gleiche Optik, Blende und Fokus) und
+Ein Flat ist nicht nötig, wenn das Objektivprofil passt (siehe oben). Ohne Flat und ohne Profil bliebe die
+Vignettierung im Bild. Sie ist zur Bildmitte zentriert, nicht zur Sonne, und verfälscht deshalb die radiale
+Angleichung der Korona. Mit `--flat` (einige RAWs einer gleichmäßig hellen Fläche, gleiche Optik, Blende und Fokus) und
 optional `--flat-dark` (Darks oder Bias mit gleicher Belichtung) wird jedes Bild vor der Fusion durch das Flat
 geteilt. Das Flat wird mit σ = 4 px geglättet und pro Kanal auf den Median der Bildmitte normiert.
 Clipping wird vor der Division erkannt, damit gesättigte Pixel sicher als gesättigt gelten.
@@ -94,6 +162,10 @@ zu niedrig und würden sonst als gültig gelten. Bei IMG_9386 (1/4 s) steigt die
 Pixel dadurch von 27 841 auf 36 868.
 
 ## Abweichungen vom Tool (bewusst)
+
+- **Objektivprofil und Farbversatz (ab 1.2)** gibt es bisher nur im Skript; das Tool folgt in einem eigenen
+  Schritt. Für den Vergleich Tool gegen Skript (`tests/vergleich_tool.py`) deshalb mit
+  `--objektiv aus --farbversatz aus` rechnen.
 
 - **Glättung vor der Serien-Registrierung (σ = F).** In voller Auflösung bevorzugt die Varianz-Kostenfunktion
   sonst Halbpixel-Lagen, an denen die Interpolation das Rauschen mittelt. Im synthetischen Test mit 0,6° Drehung
@@ -110,4 +182,5 @@ Pixel dadurch von 27 841 auf 36 868.
 |------|--------|----------|
 | rawpy-Pipeline linear, Weißpunkt | `python tests/rawpy_linear_check.py IMG_9380.CR3` | 90D: Abweichung ≤ 1 Digit (voll), ≤ 1,5 Digit (halb), Achsenabschnitt ≤ 1 Digit; alle 17544 gesättigten Rohpixel als Clip markiert |
 | Synthetische Regression | `python tests/regression_synthetik.py [Arbeitsordner]` | 3 Serien, Drehung 0/0,6/1,2°, Streulicht in Serie 3; Versätze ≤ 0,18 px, Mond ≤ 0,04 px, Belichtung ≤ 0,7 %, Registrierung ≤ 0,21 px, Serie 3 ausgelassen |
+| Objektiv und Farbversatz | `python tests/objektiv_test.py` | Vignettierung und Farbquerfehler gleich lensfun; LCP-Leser; synthetisches Bayer-Mosaik mit bekanntem Versatz: gemessen ≤ 0,08 px daneben, nach Korrektur ≤ 0,16 px Rest |
 | Tool gegen Skript | `python tests/vergleich_tool.py <tool-HDR> <skript_linear32.tif> <parameter.json>` | echte CR3 (2 Serien, Skript voll, Tool 1400 px), mediane Abweichung der Helligkeit: Rand 0,75 %, innere Korona 0,46 %, mittlere 0,58 %, äußere 0,95 %; Farbe log(R/G), log(B/G) je ≤ 0,16 % |

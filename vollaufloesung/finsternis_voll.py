@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.1'
+VERSION = '1.2'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)
@@ -95,25 +95,30 @@ def t_from_name(n):
 
 
 # ====================================================================== Dekodieren
-def decode(path, half, demosaic, flat=None):
+def decode(path, half, demosaic, flat=None, korr=None, disp=None):
     """Liest eine RAW (oder lineares TIFF) linear, ohne Weißabgleich und ohne Farbmatrix (wie das Tool).
 
     Rückgabe: cam (H, W, 3) float32 in 0…1 (Rohkanäle nach Demosaicing, Weißpunkt = 1),
     mx = größter Rohkanal je Pixel (für die Sättigungsgewichte), clip = 255 wo mx ≥ CLIP.
     Clipping wird VOR Flat-Division, Weißabgleich und Matrix bestimmt (Rohsättigung), bei RAW zusätzlich
     aus den Photosites selbst (raw_clip_mask), damit interpolierte Nachbarn nicht als ungesättigt gelten.
-    flat: optional (H, W, 3), auf 1 normiert; cam wird dadurch geteilt (Vignettierung)."""
+    flat: optional (H, W, 3), auf 1 normiert; cam wird dadurch geteilt (Vignettierung).
+    korr: optional ObjektivKorrektur. Vor dem Demosaicing werden die Rot- und Blau-Photosites neu abgetastet
+    (Farbquerfehler aus dem Objektivprofil, Farbversatz disp, bei half zusätzlich Lage auf die Blockmitte),
+    danach wird die Vignettierung aus dem Profil herausgerechnet (cam / V, nur ohne Flat).
+    disp: dict(R=(dx, dy), B=(dx, dy)) in Ausgabepixeln voller Auflösung (gemessen mit probe_dispersion)."""
     name = os.path.basename(path)
     if RAWX.search(name):
         import rawpy
         with rawpy.imread(path) as r:
             sat = raw_saturated(r)  # vor postprocess lesen: half_size verkleinert die Rohdaten im Objekt
+            cfa_ok = korr is not None and korr.cfa(r, half, disp)
             img = r.postprocess(half_size=half, output_bps=16, gamma=(1, 1), no_auto_bright=True,
                                 use_camera_wb=False, use_auto_wb=False, user_wb=[1, 1, 1, 1],
                                 output_color=rawpy.ColorSpace.raw, highlight_mode=rawpy.HighlightMode.Clip,
                                 adjust_maximum_thr=0.0,  # fester Weißpunkt (wie Tool v2.7), nicht pro Bild
                                 demosaic_algorithm=getattr(rawpy.DemosaicAlgorithm, demosaic))
-            rawclip = raw_clip_mask(sat, r.sizes.flip, img.shape[:2], half)
+            rawclip = raw_clip_mask(sat, r.sizes.flip, img.shape[:2], half, cfa_ok)
             cm = np.array(r.color_matrix, dtype=np.float64)[:3, :3]
             def norm(a):
                 a = list(a)
@@ -154,6 +159,8 @@ def decode(path, half, demosaic, flat=None):
         if flat.shape != cam.shape:
             raise SystemExit(f'{name}: Flat hat eine andere Größe ({flat.shape[1]}×{flat.shape[0]}) als das Bild.')
         cam /= flat
+    if korr is not None and RAWX.search(name):
+        korr.vignettierung(cam, flat is not None)
     return {'name': name, 'cam': cam, 'mx': mx, 'clip': clip, 'color': color, 'meta': meta}
 
 
@@ -169,18 +176,21 @@ def raw_saturated(r):
     return (v.astype(np.float32) - black) >= CLIP * (float(r.white_level) - black)
 
 
-def raw_clip_mask(sat, flip, shape, half):
+def raw_clip_mask(sat, flip, shape, half, cfa_neu=False):
     """Sättigungsmaske direkt aus den Rohdaten (QA-Hinweis zu PR 3).
 
     Beim Demosaicing (AHD) werden Nachbarn gesättigter Photosites aus geclippten Werten interpoliert:
     Sie liegen dann zu niedrig, aber unter CLIP, und würden nicht als gesättigt erkannt. Deshalb Maske aus raw_saturated:
     Volle Auflösung: Maske um 2 px dilatiert (Stützweite des Demosaicings). Halbe Größe: LibRaw fasst
-    jeden 2×2-Block ohne Interpolation zusammen, die Maske ist dann das Maximum des Blocks.
+    jeden 2×2-Block ohne Interpolation zusammen, die Maske ist dann das Maximum des Blocks (cfa_neu: Rot/Blau
+    wurden vorher neu abgetastet, dann zusätzlich um 1 Block dilatiert).
     Rückgabe: bool-Array in Ausgabegröße oder None, wenn die Geometrie nicht passt (dann gilt nur mx)."""
     from scipy import ndimage
     if half:
         h2, w2 = sat.shape[0] // 2, sat.shape[1] // 2
         sat = sat[:h2 * 2, :w2 * 2].reshape(h2, 2, w2, 2).any(axis=(1, 3))
+        if cfa_neu:  # Rot/Blau vor half_size neu abgetastet: Nachbarblöcke können geclippte Werte enthalten
+            sat = ndimage.binary_dilation(sat, structure=np.ones((3, 3), bool))
     else:
         sat = ndimage.binary_dilation(sat, structure=np.ones((5, 5), bool))
     if flip == 3:
@@ -193,6 +203,186 @@ def raw_clip_mask(sat, flip, shape, half):
         log(f'Rohdaten-Sättigungsmaske passt nicht ({sat.shape} statt {tuple(shape)}), nur mx-Kriterium.')
         return None
     return np.ascontiguousarray(sat)
+
+
+class ObjektivKorrektur:
+    """Objektivprofil (objektiv.py) und Farbkorrektur vor dem Demosaicing für alle Bilder.
+
+    Geometrie des Profils je Bildgröße einmal berechnet: für die Bayer-Ebenen in Sensorpixeln (voll),
+    für die Vignettierungskarte in Ausgabepixeln (voll oder halb)."""
+
+    def __init__(self, exif, half, quelle, lcp, lensfun, profil_an=True):
+        import threading
+        self.exif, self.half, self.quelle, self.lcp, self.lensfun = exif, half, quelle, lcp, lensfun
+        self.profil_an = profil_an
+        self.cache = {}
+        self.lock = threading.Lock()
+        self.info = None
+
+    def modell(self, W, H, half):
+        import objektiv as O
+        with self.lock:
+            key = (W, H, half)
+            if key not in self.cache:
+                pr = O.profil(self.exif, W, H, half, self.lcp, self.lensfun, self.quelle) if self.profil_an else None
+                vm = O.vign_map(pr['vign'], W, H) if pr and pr['vign'] else None
+                self.cache[key] = (pr, vm)
+                if self.info is None and self.profil_an:
+                    self.info = pr or {}
+                    if pr:
+                        txt = []
+                        if pr['vign']:
+                            txt.append(f'Vignettierung (Ecke ×{1 / float(vm[0, 0]):.3f})')
+                        if pr['tca']:
+                            t = pr['tca']
+                            rr = math.hypot(W - 1 - t['x0'], H - 1 - t['y0'])
+                            u = rr / t['fx']
+                            txt.append(f'Farbquerfehler (Ecke R {rr * (O.tca_scale(t["rot"], u) - 1):+.2f} px, '
+                                       f'B {rr * (O.tca_scale(t["blau"], u) - 1):+.2f} px)')
+                        log(f'Objektivprofil {pr["quelle"]} für {pr["objektiv"]}, {pr["brennweite"]:g} mm, f/{pr["blende"]:g}: '
+                            + ', '.join(txt) + ''.join('; ' + h for h in pr['hinweis']))
+                    else:
+                        log(f'Kein Objektivprofil für {self.exif.get("objektiv")} gefunden: keine Vignettierungs-/Farbquerfehler-Korrektur.')
+            return self.cache[key]
+
+    def cfa(self, r, half, disp):
+        """Rot- und Blau-Photosites in r.raw_image_visible neu abtasten (vor postprocess). True, wenn geändert."""
+        import kerne as K
+        pat = np.asarray(r.raw_pattern)
+        if pat.shape != (2, 2) or sorted(pat.ravel().tolist()) != [0, 1, 2, 3]:
+            return False          # kein klassisches Bayer-Muster (z. B. X-Trans): nichts tun
+        v = r.raw_image_visible
+        Hs, Ws = v.shape
+        pr, _ = self.modell(Ws, Hs, False)
+        t = pr['tca'] if pr else None
+        flip = r.sizes.flip
+        changed = False
+        for col, key, d_key in ((0, 'rot', 'R'), (2, 'blau', 'B')):
+            oy, ox = [int(q[0]) for q in np.nonzero(pat == col)]
+            d = (disp or {}).get(d_key, (0.0, 0.0))
+            # Versatz von Ausgabe- in Sensorkoordinaten (LibRaw dreht nach flip)
+            dx, dy = {3: (-d[0], -d[1]), 5: (-d[1], d[0]), 6: (d[1], -d[0])}.get(flip, (d[0], d[1]))
+            if t is None and not half and dx == 0 and dy == 0:
+                continue
+            cs = np.array(t[key] if t else [1.0, 0, 0, 0, 0], np.float64)
+            x0, y0, fx, fy = (t['x0'], t['y0'], t['fx'], t['fy']) if t else ((Ws - 1) / 2, (Hs - 1) / 2, 1.0, 1.0)
+            K.cfa_plane_warp(v, oy, ox, half, x0, y0, fx, fy, cs, float(dx), float(dy), float(r.white_level))
+            changed = True
+        return changed
+
+    def vignettierung(self, cam, hat_flat):
+        H, W, _ = cam.shape
+        pr, vm = self.modell(W, H, self.half)
+        if vm is not None and not hat_flat:
+            cam /= vm[:, :, None]
+
+
+def probe_dispersion(K, files, korr, p, F_out, half, demosaic, threads, ellipse, label):
+    """Farbversatz einer Serie vor dem eigentlichen Dekodieren messen.
+
+    Alle Bilder werden schnell in halber Größe dekodiert, mit Farbquerfehler-Korrektur und Blockmitten-Lage
+    (dann liegen R, G, B jeder Halbpixel-Zelle am selben Ort), ohne Weißabgleich. Im kürzesten Bild mit
+    sauberem Mondrand wird der Rand je Kanal vermessen (messe_dispersion). Ergebnis in Pixeln voller
+    Auflösung: dict(R=(dx, dy), B=(dx, dy), …) oder None."""
+    Fp = F_out / 2 if not half else F_out          # Faktor Arbeitspixel → Halbpixel
+    with ThreadPoolExecutor(max_workers=max(1, min(len(files), threads, 7))) as ex_:
+        fr = list(ex_.map(lambda f: decode(f, True, demosaic, None, korr, None), files))
+    fr.sort(key=lambda f: f['meta']['t'] or 0)
+    for f in fr:
+        H, W, _ = f['cam'].shape
+        one = np.empty((1, H, W, 5), np.float32)
+        K.warp_frame(f['cam'], f['clip'], f['mx'], 0.0, 0.0, one[0])
+        moon = fit_moon(one, [1.0], p['hi'], Fp, None, ellipse)
+        if moon is None or 'rays' not in moon:
+            continue
+        d = messe_dispersion(one[0], moon, np.eye(3), Fp, p['hi'])
+        if d is None:
+            continue
+        res = {'R': (2 * d['dR'][0], 2 * d['dR'][1]), 'B': (2 * d['dB'][0], 2 * d['dB'][1]),
+               'sR': 2 * d['sR'], 'sB': 2 * d['sB'], 'n': d['n'], 'N': d['N'], 'bild': f['name']}
+        res.update(richtung_dispersion(res, moon))
+        log(f'{label}: Farbversatz am Mondrand ({f["name"]}, {d["n"]}/{d["N"]} Strahlen): Rot ({res["R"][0]:+.2f}, {res["R"][1]:+.2f}) '
+            f'±{res["sR"]:.2f} px, Blau ({res["B"][0]:+.2f}, {res["B"][1]:+.2f}) ±{res["sB"]:.2f} px gegen Grün (volle Auflösung)'
+            + (f'; Richtung Blau→Rot {res["richtung_grad"]:.0f}°, kleine Ellipsenachse {res["kleine_achse_grad"]:.0f}° '
+               f'(Abweichung {res["abweichung_grad"]:.0f}°)' if res.get('kleine_achse_grad') is not None else ''))
+        return res
+    log(f'{label}: Farbversatz nicht messbar (kein Bild mit sauberem Mondrand)')
+    return None
+
+
+def richtung_dispersion(d, moon):
+    """Plausibilität: Atmosphärische Dispersion und Refraktions-Abplattung wirken beide entlang der Senkrechten.
+    Die Richtung Blau→Rot sollte daher (bis auf das Vorzeichen) mit der kleinen Achse der Mondellipse
+    übereinstimmen. Winkel in Bildkoordinaten (x nach rechts, y nach unten), modulo 180°."""
+    vx, vy = d['R'][0] - d['B'][0], d['R'][1] - d['B'][1]
+    out = {'richtung_grad': math.degrees(math.atan2(vy, vx)) % 180, 'kleine_achse_grad': None, 'abweichung_grad': None}
+    q = moon.get('q') or 1.0
+    if q < 0.998:      # erst ab 0,2 % Abplattung ist die Achse sinnvoll bestimmt
+        ka = ((moon.get('phi') or 0) + 90) % 180
+        dw = abs(out['richtung_grad'] - ka) % 180
+        out.update(kleine_achse_grad=ka, abweichung_grad=min(dw, 180 - dw))
+    return out
+
+
+def messe_dispersion(al_i, moon, A_inv, F, hi):
+    """Farbversatz Rot/Blau gegen Grün am Mondrand (atmosphärische Dispersion + Rest-Querfarbfehler).
+
+    Der Mondrand wird je Rohkanal (Bild mit A⁻¹ in den Kamera-Rohraum zurückgerechnet) auf denselben
+    radialen Strahlen gesucht wie in refine_limb (steilster Anstieg, 0,25-px-Schritte, Parabel-Feinlage),
+    dann je Kanal ein robuster Kreisfit. Rückgabe: dict(dR=(dx, dy), dB=(dx, dy), n, sR, sB) in Pixeln:
+    Mittelpunkt Rot bzw. Blau minus Mittelpunkt Grün, s = Standardfehler. None, wenn zu wenige Strahlen."""
+    H, W = al_i.shape[:2]
+    cx, cy, R = moon['cx'], moon['cy'], moon['r']
+    q = moon.get('q') or 1.0
+    ph = (moon.get('phi') or 0) * DEG
+    span = max(6 * F, 0.04 * R)
+    x0 = max(0, int(cx - R - span - 4)); x1 = min(W, int(cx + R + span + 5))
+    y0 = max(0, int(cy - R - span - 4)); y1 = min(H, int(cy + R + span + 5))
+    crop = al_i[y0:y1, x0:x1]
+    raw = crop[..., :3].astype(np.float64) @ np.asarray(A_inv, np.float64).T
+    N = int(round(np.clip(2 * math.pi * R / 1.2, 90, 3600)))
+    st = 0.25
+    Kn = int(round(2 * span / st))
+    th = np.arange(N) / N * 2 * math.pi
+    # Ellipse: Radius je Richtung (große Halbachse R, kleine q·R, gedreht um phi)
+    ca, sa = np.cos(th - ph), np.sin(th - ph)
+    rth = R * q / np.sqrt((q * ca) ** 2 + sa ** 2)
+    rr = rth[:, None] - span + np.arange(Kn + 1)[None, :] * st
+    X = cx + rr * np.cos(th)[:, None] - x0
+    Y = cy + rr * np.sin(th)[:, None] - y0
+    v = bilin(np.concatenate([raw, crop[..., 3:5].astype(np.float64)], axis=2), X, Y)
+    ok = np.all(v[..., 3] > 0.5, axis=1) & np.all(v[..., 4] < hi * 0.98, axis=1) & np.all(np.isfinite(v[..., 0]), axis=1)
+    kern = np.array([1, 2, 3, 2, 1], float)
+    den = np.convolve(np.ones(Kn + 1), kern, 'same')
+    pts = [[], [], []]
+    for a in np.nonzero(ok)[0]:
+        rad = []
+        for c in range(3):
+            sm = np.convolve(v[a, :, c], kern, 'same') / den
+            d = sm[3:Kn] - sm[1:Kn - 2]
+            bj = int(np.argmax(d)) + 2
+            bd = d[bj - 2]
+            if not (bd > 0) or bj < 3 or bj > Kn - 3 or not (sm[Kn - 1] > 3 * max(sm[1], 1e-6)):
+                break
+            dm = sm[bj] - sm[bj - 2]
+            dp = sm[bj + 2] - sm[bj]
+            dd = dm - 2 * bd + dp
+            off = float(np.clip(0.5 * (dm - dp) / dd, -0.5, 0.5)) if abs(dd) > 1e-12 else 0.0
+            rad.append(rth[a] - span + (bj + off) * st)
+        if len(rad) == 3 and abs(rad[0] - rad[1]) < 3 * F + 2 and abs(rad[2] - rad[1]) < 3 * F + 2:
+            for c in range(3):
+                pts[c].append((cx + rad[c] * math.cos(th[a]), cy + rad[c] * math.sin(th[a])))
+    n = len(pts[1])
+    if n < max(24, 0.25 * N):
+        return None
+    fits = [fit_circle_robust(np.array(pp)) for pp in pts]
+    if not all(fits):
+        return None
+    g = fits[1]
+    se = lambda f: f['rms'] * math.sqrt(2.0 / max(f['n'], 1))
+    return {'dR': (fits[0]['cx'] - g['cx'], fits[0]['cy'] - g['cy']), 'dB': (fits[2]['cx'] - g['cx'], fits[2]['cy'] - g['cy']),
+            'rR': fits[0]['r'] - g['r'], 'rB': fits[2]['r'] - g['r'], 'n': n, 'N': N,
+            'sR': math.hypot(se(fits[0]), se(g)), 'sB': math.hypot(se(fits[2]), se(g))}
 
 
 def build_flat(files, dark_files, half, demosaic, threads):
@@ -617,13 +807,26 @@ def moon_args(m):
 
 # ====================================================================== eine Serie
 def process_series(K, files, p, color, F, half, demosaic, threads, tpl=None, ref=None, init_shift=None,
-                   init_moon=None, ellipse=True, t_override=None, label='', flat=None):
+                   init_moon=None, ellipse=True, t_override=None, label='', flat=None, korr=None, farbversatz='auto'):
     """Eine Serie wie im Tool: dekodieren → nach Belichtung sortieren → gemeinsamer WB + Matrix →
     ausrichten (Kette benachbarter Belichtungen, Lucas-Kanade) → verschieben → Belichtung messen → Mondrand.
     init_shift: Versätze aus dem JSON (Ausgabepixel) als Startwerte; init_moon: Mond aus dem JSON."""
+    disp = None
+    raw_in = all(RAWX.search(f) for f in files)
+    if raw_in and korr is not None and farbversatz != 'aus':
+        disp = probe_dispersion(K, files, korr, p, F, half, demosaic, threads, ellipse, label)
+        if disp is not None:
+            big = max(math.hypot(*disp['R']), math.hypot(*disp['B']))
+            sig = big > max(0.1, 3 * max(disp['sR'], disp['sB']))
+            disp['angewandt'] = farbversatz == 'auto' and sig and big <= 8
+            if big > 8:
+                log('  Farbversatz unplausibel groß (> 8 px), keine Korrektur')
+            elif not sig:
+                log('  Farbversatz nicht signifikant (< 0,1 px bzw. < 3 σ), keine Korrektur')
     log(f'{label}: {len(files)} Dateien dekodieren …')
+    dk = disp if disp and disp.get('angewandt') else None
     with ThreadPoolExecutor(max_workers=max(1, min(len(files), threads, 7))) as ex_:
-        fr = list(ex_.map(lambda f: decode(f, half, demosaic, flat), files))
+        fr = list(ex_.map(lambda f: decode(f, half, demosaic, flat, korr, dk), files))
     shp = fr[0]['cam'].shape
     for f in fr:
         if f['cam'].shape != shp:
@@ -671,8 +874,39 @@ def process_series(K, files, p, color, F, half, demosaic, threads, tpl=None, ref
         raise RuntimeError('Mond nicht gefunden')
     log(f'  Mond ({moon["cx"]:.2f}, {moon["cy"]:.2f}) r {moon["r"]:.2f} px, Abplattung {(1 - moon["q"]) * 100:.2f} %, {moon["src"]}'
         + (f', {moon["rays"]}/{moon["N"]} Strahlen, ±{moon["rms"]:.2f} px' if 'rays' in moon else ''))
+    # Farbversatz bei TIFF-Eingabe (schon entwickelt, kein Demosaicing mehr): am Mondrand messen und
+    # Rot/Blau im ausgerichteten Bild auf Grün schieben. RAW wird vorher auf den Bayer-Ebenen korrigiert.
+    if farbversatz != 'aus' and 'frame' in moon and not raw_in:
+        A = np.eye(3)
+        A_inv = A
+        disp = messe_dispersion(al[moon['frame']], moon, A_inv, F, p['hi'])
+        if disp is None:
+            log('  Farbversatz: zu wenige saubere Randstrahlen, keine Korrektur')
+        else:
+            dR, dB = disp['dR'], disp['dB']
+            log(f'  Farbversatz am Mondrand ({disp["n"]}/{disp["N"]} Strahlen): Rot ({dR[0]:+.2f}, {dR[1]:+.2f}) ±{disp["sR"]:.2f} px, '
+                f'Blau ({dB[0]:+.2f}, {dB[1]:+.2f}) ±{disp["sB"]:.2f} px gegen Grün')
+            big = max(math.hypot(*dR), math.hypot(*dB))
+            if big > 6 * F + 2:
+                log('  Farbversatz unplausibel groß, keine Korrektur')
+                disp['angewandt'] = False
+            elif big <= max(0.1, 3 * max(disp['sR'], disp['sB'])):
+                log('  Farbversatz nicht signifikant (< 0,1 px bzw. < 3 σ), keine Korrektur')
+                disp['angewandt'] = False
+            elif farbversatz == 'auto':
+                one = np.array([1.0, 0, 0, 0, 0])
+                for i in range(n):
+                    K.chroma_warp(al[i], A_inv, A, True, 0.0, 0.0, 1.0, 1.0, one, one, np.array(dR, np.float64), np.array(dB, np.float64))
+                disp['angewandt'] = True
+                # Rot/Blau liegen jetzt auf Grün: Mondrand der (leicht verschobenen) Luminanz neu anpassen
+                m2 = fit_moon(al, eff, p['hi'], F, moon, ellipse)
+                if m2 is not None and 'rays' in m2:
+                    log(f'  Mond nach Farbkorrektur ({m2["cx"]:.2f}, {m2["cy"]:.2f}) r {m2["r"]:.2f} px')
+                    moon = m2
+            else:
+                disp['angewandt'] = False
     return {'al': al, 'frames': [{k: f[k] for k in ('name', 't', 'iso', 'ap', 'ts', 'zoneA', 'zoneB', 'evc')} for f in fr],
-            'shifts': sh, 'exif': ex, 'em': em, 'calib': rs, 'ex': eff, 'moon': moon, 'ref': ref, 'W': W, 'H': H}
+            'shifts': sh, 'exif': ex, 'em': em, 'calib': rs, 'ex': eff, 'moon': moon, 'ref': ref, 'W': W, 'H': H, 'farbversatz': disp}
 
 
 def merge_series(K, s, p, want_b):
@@ -872,6 +1106,12 @@ def main():
                     help='Serien-Registrierung mit abgeschnittenen Quadraten (Grenze in ln-Einheiten, z. B. 0,3); 0 = Varianz wie im Tool')
     ap.add_argument('--flat', nargs='+', default=None, help='Flat-Aufnahme(n), gleiche Optik und Fokussierung (RAW)')
     ap.add_argument('--flat-dark', nargs='+', default=None, help='Darks oder Bias zu den Flats (optional)')
+    ap.add_argument('--objektiv', choices=['auto', 'lcp', 'lensfun', 'aus'], default='auto',
+                    help='Objektivprofil für Vignettierung und Farbquerfehler: auto = Adobe-LCP (Lightroom-Ordner), sonst Lensfun')
+    ap.add_argument('--lcp', default=None, help='Adobe-LCP-Datei des Objektivs (statt automatischer Suche)')
+    ap.add_argument('--lensfun', default=None, help='Lensfun-XML (statt des mitgelieferten Auszugs)')
+    ap.add_argument('--farbversatz', choices=['auto', 'messen', 'aus'], default='auto',
+                    help='Farbversatz Rot/Blau gegen Grün (atmosphärische Dispersion) am Mondrand messen und korrigieren')
     a = ap.parse_args()
 
     import numba
@@ -922,10 +1162,16 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     cache = a.cache or os.path.join(out_dir, 'cache')
     flat = None
+    korr = None
+    if (a.objektiv != 'aus' or a.farbversatz != 'aus') and ed_files and RAWX.search(ed_files[0]):
+        import objektiv as O
+        korr = ObjektivKorrektur(O.lese_exif(ed_files[0]), half, a.objektiv, a.lcp, a.lensfun, profil_an=a.objektiv != 'aus')
     if a.flat:
         flat = build_flat(a.flat, a.flat_dark, half, a.demosaik, a.threads)
-    else:
-        log('Ohne Flat: Vignettierung bleibt im Bild (zur Bildmitte zentriert, nicht zur Sonne); mit --flat korrigieren.')
+        if korr is not None and a.objektiv != 'aus':
+            log('Flat vorhanden: Vignettierung kommt aus dem Flat, aus dem Objektivprofil nur der Farbquerfehler.')
+    elif a.objektiv == 'aus':
+        log('Ohne Flat und Objektivprofil: Vignettierung bleibt im Bild (zur Bildmitte zentriert, nicht zur Sonne).')
     prot = {'skript': VERSION, 'flat': a.flat or None, 'parameterDatei': os.path.abspath(a.parameter), 'aufloesung': a.aufloesung, 'faktor': F, 'serien': []}
 
     # ---------------- bearbeitete Serie
@@ -937,7 +1183,7 @@ def main():
     # Reihenfolge wie im JSON (nach Belichtung sortiert): Dateiliste in dieser Reihenfolge übergeben
     s0 = process_series(K, ed_files, p, color, F, half, a.demosaik, a.threads, tpl=tpl, ref=J.get('referenzbild'),
                         init_shift=init_shift, init_moon=init_moon, ellipse=ellipse, t_override=t_over,
-                        label=serien[cur]['name'] if cur is not None else 'Serie', flat=flat)
+                        label=serien[cur]['name'] if cur is not None else 'Serie', flat=flat, korr=korr, farbversatz=a.farbversatz)
     if [f['name'] for f in s0['frames']] != ed_names:
         log('  Hinweis: Reihenfolge nach Belichtung weicht vom JSON ab, Zonen nach Position übernommen.')
     for i, b in enumerate(bilder):
@@ -950,7 +1196,7 @@ def main():
     H, W = s0['H'], s0['W']
     prot['serien'].append({'name': serien[cur]['name'] if cur is not None else 'Serie', 'bearbeitet': True,
                            'bilder': [dict(f, dx=s0['shifts'][i][0], dy=s0['shifts'][i][1], belichtungExif=s0['exif'][i], belichtungGemessen=s0['em'][i])
-                                      for i, f in enumerate(s0['frames'])], 'mond': moon})
+                                      for i, f in enumerate(s0['frames'])], 'mond': moon, 'farbversatz': s0['farbversatz']})
     del s0['al']
 
     # ---------------- weitere Serien
@@ -965,7 +1211,8 @@ def main():
                 files = find_files(a.ordner, s['dateien'])
                 jm2 = s.get('mond')
                 im = {'cx': to_full(jm2['cx']), 'cy': to_full(jm2['cy']), 'r': jm2['r'] * F, 'q': jm2.get('q', 1), 'phi': jm2.get('phi', 0)} if jm2 else None
-                si = process_series(K, files, p, color, F, half, a.demosaik, a.threads, tpl=tpl, init_moon=im, ellipse=ellipse, label=name, flat=flat)
+                si = process_series(K, files, p, color, F, half, a.demosaik, a.threads, tpl=tpl, init_moon=im, ellipse=ellipse, label=name,
+                                    flat=flat, korr=korr, farbversatz=a.farbversatz)
                 hd, _, emax = merge_series(K, si, p, False)
                 hd *= emax / ref_E
                 del si['al']
@@ -991,7 +1238,7 @@ def main():
                 mc = {'cx': ct * u + sn * v + cx, 'cy': -sn * u + ct * v + cy, 'r': mm['r']}
                 done.append({'i': i, 'name': name, 'rgb': rgbm, 'cov': covm, 'mc': mc, 'json': s})
                 prot['serien'].append({'name': name, 'bilder': [dict(f, dx=si['shifts'][j][0], dy=si['shifts'][j][1], belichtungGemessen=si['em'][j])
-                                                                 for j, f in enumerate(si['frames'])], 'mond': mm,
+                                                                 for j, f in enumerate(si['frames'])], 'mond': mm, 'farbversatz': si['farbversatz'],
                                        'drehungGrad': reg['th'] / DEG, 'versatz': [reg['tx'], reg['ty']], 'helligkeit': reg['k']})
             except (RuntimeError, SystemExit) as e:
                 log(f'  {name}: {e} – wird ausgelassen')
@@ -1052,6 +1299,8 @@ def main():
     if not a.kein_linear:
         log(f'Schreibe {base}_linear32.tif …')
         write_tiff(base + '_linear32.tif', hdr, desc)
+    if korr is not None and korr.info:
+        prot['objektivprofil'] = korr.info
     prot['ergebnis'] = info
     prot['laufzeitSekunden'] = round(time.time() - T0, 1)
     with open(base + '_protokoll.json', 'w', encoding='utf-8') as f:

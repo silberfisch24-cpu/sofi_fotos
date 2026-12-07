@@ -472,3 +472,107 @@ def tone(rgb, G, bp, ks, gam, sat, gl, ibw, scx, scy, cx, cy, R, feather, black,
             out16[y, x, 0] = int(min(max(R2, 0.0), 1.0) * 65535 + 0.5)
             out16[y, x, 1] = int(min(max(G2, 0.0), 1.0) * 65535 + 0.5)
             out16[y, x, 2] = int(min(max(B2, 0.0), 1.0) * 65535 + 0.5)
+
+
+# ---------------------------------------------------------------- Farbquerfehler / Dispersion
+@njit(inline='always', cache=True)
+def _cr_sample(img, c, x, y, H, W):
+    """Catmull-Rom an (x, y) in Kanal c, begrenzt auf die 4 Nachbarn (kein Überschwingen); Rand: nächster Pixel."""
+    if x < 0.0:
+        x = 0.0
+    if y < 0.0:
+        y = 0.0
+    if x > W - 1.0:
+        x = W - 1.0
+    if y > H - 1.0:
+        y = H - 1.0
+    x0 = int(math.floor(x)); y0 = int(math.floor(y))
+    if x0 > W - 2:
+        x0 = W - 2
+    if y0 > H - 2:
+        y0 = H - 2
+    fx = x - x0; fy = y - y0
+    a = img[y0, x0, c]; b = img[y0, x0 + 1, c]; d = img[y0 + 1, x0, c]; e = img[y0 + 1, x0 + 1, c]
+    if x0 >= 1 and y0 >= 1 and x0 < W - 2 and y0 < H - 2:
+        wx = crw(fx); wy = crw(fy)
+        v = 0.0
+        for j in range(4):
+            yy = y0 + j - 1
+            v += wy[j] * (wx[0] * img[yy, x0 - 1, c] + wx[1] * img[yy, x0, c] + wx[2] * img[yy, x0 + 1, c] + wx[3] * img[yy, x0 + 2, c])
+        lo = min(a, b, d, e); hi = max(a, b, d, e)
+        return lo if v < lo else (hi if v > hi else v)
+    return (a * (1 - fx) + b * fx) * (1 - fy) + (d * (1 - fx) + e * fx) * fy
+
+
+@njit(parallel=True, cache=True)
+def chroma_warp(img, Ain, Aout, use_mat, x0, y0, fx, fy, cR, cB, dR, dB):
+    """Rot und Blau gegenüber Grün neu abtasten (in place, Kanäle 0–2 von img).
+
+    Optional erst in den Kamera-Rohraum zurück (src = Ain · img), dann zurück (img = Aout · Ergebnis);
+    so wirkt die Korrektur auf die Rohkanäle, auch wenn img schon Weißabgleich und Matrix enthält.
+    Quelle für Rot an (x, y):  x0 + (x − x0)·sR(r) + dR[0],  y0 + (y − y0)·sR(r) + dR[1]
+    mit r² = ((x − x0)/fx)² + ((y − y0)/fy)²,  s(r) = c0 + c1·r + c2·r² + c3·r⁴ + c4·r⁶; Blau ebenso.
+    Einheiten: Pixel. Ausgabe G = Eingabe G."""
+    H, W, _ = img.shape
+    src = np.empty((H, W, 3), np.float32)
+    for y in prange(H):
+        for x in range(W):
+            R = img[y, x, 0]; G = img[y, x, 1]; B = img[y, x, 2]
+            if use_mat:
+                src[y, x, 0] = Ain[0, 0] * R + Ain[0, 1] * G + Ain[0, 2] * B
+                src[y, x, 1] = Ain[1, 0] * R + Ain[1, 1] * G + Ain[1, 2] * B
+                src[y, x, 2] = Ain[2, 0] * R + Ain[2, 1] * G + Ain[2, 2] * B
+            else:
+                src[y, x, 0] = R; src[y, x, 1] = G; src[y, x, 2] = B
+    for y in prange(H):
+        v = (y - y0) / fy
+        for x in range(W):
+            u = (x - x0) / fx
+            r2 = u * u + v * v
+            r = math.sqrt(r2)
+            sR = cR[0] + cR[1] * r + cR[2] * r2 + cR[3] * r2 * r2 + cR[4] * r2 * r2 * r2
+            sB = cB[0] + cB[1] * r + cB[2] * r2 + cB[3] * r2 * r2 + cB[4] * r2 * r2 * r2
+            R = _cr_sample(src, 0, x0 + (x - x0) * sR + dR[0], y0 + (y - y0) * sR + dR[1], H, W)
+            G = src[y, x, 1]
+            B = _cr_sample(src, 2, x0 + (x - x0) * sB + dB[0], y0 + (y - y0) * sB + dB[1], H, W)
+            if use_mat:
+                img[y, x, 0] = Aout[0, 0] * R + Aout[0, 1] * G + Aout[0, 2] * B
+                img[y, x, 1] = Aout[1, 0] * R + Aout[1, 1] * G + Aout[1, 2] * B
+                img[y, x, 2] = Aout[2, 0] * R + Aout[2, 1] * G + Aout[2, 2] * B
+            else:
+                img[y, x, 0] = R; img[y, x, 1] = G; img[y, x, 2] = B
+
+
+@njit(parallel=True, cache=True)
+def cfa_plane_warp(raw, oy, ox, half, x0, y0, fx, fy, cs, dx, dy, white):
+    """Eine Bayer-Teilebene (Photosites an (2b+ox, 2a+oy) in Sensor-Pixeln) vor dem Demosaicing neu abtasten.
+
+    Ziel je Photosite: T = eigene Lage (voll) bzw. Mitte des 2×2-Blocks (2b+0,5, 2a+0,5) bei half (LibRaw
+    half_size legt den Wert dorthin). Gelesen wird an  S = x0 + (T − x0)·s(r) + (dx, dy)  (Farbquerfehler
+    des Objektivs, s wie in chroma_warp, und konstanter Versatz, z. B. atmosphärische Dispersion), in der
+    Teilebene bikubisch (Catmull-Rom, begrenzt auf die 4 Nachbarn). raw: uint16 (H, W), in place."""
+    H, W = raw.shape
+    h = (H - oy + 1) // 2
+    w = (W - ox + 1) // 2
+    pl = np.empty((h, w, 1), np.float32)
+    for a in prange(h):
+        for b in range(w):
+            pl[a, b, 0] = raw[2 * a + oy, 2 * b + ox]
+    for a in prange(h):
+        for b in range(w):
+            if half:
+                tx = 2.0 * b + 0.5; ty = 2.0 * a + 0.5
+            else:
+                tx = 2.0 * b + ox; ty = 2.0 * a + oy
+            u = (tx - x0) / fx; v = (ty - y0) / fy
+            r2 = u * u + v * v
+            r = math.sqrt(r2)
+            s = cs[0] + cs[1] * r + cs[2] * r2 + cs[3] * r2 * r2 + cs[4] * r2 * r2 * r2
+            sx = x0 + (tx - x0) * s + dx
+            sy = y0 + (ty - y0) * s + dy
+            val = _cr_sample(pl, 0, (sx - ox) / 2.0, (sy - oy) / 2.0, h, w)
+            if val < 0.0:
+                val = 0.0
+            if val > white:
+                val = white
+            raw[2 * a + oy, 2 * b + ox] = np.uint16(val + 0.5)
