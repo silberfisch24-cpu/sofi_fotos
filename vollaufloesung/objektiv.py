@@ -283,7 +283,7 @@ def _interp(items, focal, av=None):
 
 
 # ====================================================================== Modell aufbauen
-def profil(exif, W, H, half, lcp=None, lensfun=None, quelle='auto'):
+def profil(exif, W, H, half, lcp=None, lensfun=None, quelle='auto', flip=0):
     """Korrekturmodell für ein Bild der Größe W×H (Ausgabepixel; half = LibRaw-Halbgröße).
 
     Rückgabe: dict(quelle, objektiv, vign=dict(x0,y0,fx,fy,k) | None, tca=dict(x0,y0,fx,fy,rot,blau) | None,
@@ -319,11 +319,16 @@ def profil(exif, W, H, half, lcp=None, lensfun=None, quelle='auto'):
                     # Dmax = max(B, H), die optische Mitte aber getrennt auf Breite bzw. Höhe bezogen:
                     # x0 = ImageXCenter·B, y0 = ImageYCenter·H. Das Kalibrierbild hat dasselbe
                     # Seitenverhältnis wie unser Bild (Profil für diesen Sensortyp bzw. dieses Format).
+                    # Die Werte gelten für den Sensor im Querformat; bei flip 3/5/6 (LibRaw flip_index:
+                    # 4 = Zeile/Spalte tauschen, 2 = Zeile spiegeln, 1 = Spalte spiegeln) mitdrehen.
                     fxn = P['fxn'] if P['fxn'] > 0 else focal / long_k
                     fyn = P['fyn'] if P['fyn'] > 0 else fxn
                     s = long_k / pix                     # Dmax des Kalibrierbilds in unseren Pixeln
-                    sw, sh = s * W / max(W, H), s * H / max(W, H)
-                    return dict(x0=cx + (P['x0n'] - 0.5) * sw, y0=cy + (P['y0n'] - 0.5) * sh, fx=fxn * s, fy=fyn * s)
+                    Ws, Hs = (H, W) if flip in (5, 6) else (W, H)
+                    ox, oy = (P['x0n'] - 0.5) * s * Ws / max(W, H), (P['y0n'] - 0.5) * s * Hs / max(W, H)
+                    fx, fy = fxn * s, fyn * s
+                    ox, oy, fx, fy = {3: (-ox, -oy, fx, fy), 6: (-oy, ox, fy, fx), 5: (oy, -ox, fy, fx)}.get(flip, (ox, oy, fx, fy))
+                    return dict(x0=cx + ox, y0=cy + oy, fx=fx, fy=fy)
                 vs = [e for e in ents if e['vign'] is not None and not math.isnan(e['av'])]
                 if vs:
                     dmax = {}

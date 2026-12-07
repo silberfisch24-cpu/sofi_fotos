@@ -35,7 +35,7 @@ TIFF/PNG, in dem das JSON steckt) auf die Original-RAWs an, in voller Sensoraufl
 | Datei | Inhalt |
 |------|--------|
 | `<name>_16bit.tif` | entwickeltes Bild, 16 Bit RGB, JSON in `ImageDescription` |
-| `<name>_linear32.tif` | lineares HDR, 32 Bit float, vor der Entwicklung (für eigene Weiterverarbeitung) |
+| `<name>_linear32.tif` | lineares HDR, 32 Bit float, vor Korona-Filter und Entwicklung (für eigene Weiterverarbeitung) |
 | `<name>_vorschau.png` | kleine Vorschau |
 | `<name>_protokoll.json` | alle gemessenen Werte: Versätze, Belichtungsfaktoren, Mondfit, Serien-Registrierung, ausgelassene Serien, Laufzeiten |
 
@@ -50,6 +50,8 @@ TIFF/PNG, in dem das JSON steckt) auf die Original-RAWs an, in voller Sensoraufl
 | `--neu-ausrichten` | Versätze nicht aus dem JSON übernehmen, sondern ganz neu suchen |
 | `--objektiv auto\|lcp\|lensfun\|aus` | Vignettierung und Farbquerfehler aus dem Objektivprofil (siehe unten), Standard `auto` |
 | `--lcp DATEI` / `--lensfun DATEI` | bestimmtes Adobe-LCP- bzw. Lensfun-XML statt automatischer Wahl |
+| `--filter json\|aus\|nrgf\|fnrgf\|hochpass` | Korona-Filter vor der Entwicklung (Standard: wie im Tool gewählt); das lineare TIFF bleibt ungefiltert |
+| `--filter-staerke S` | Stärke des Filters 0…1 (Standard: wie im Tool) |
 | `--farbversatz auto\|messen\|aus` | Farbversatz Rot/Blau gegen Grün am Mondrand messen und vor dem Demosaicing korrigieren |
 | `--flat F1.CR3 …` / `--flat-dark D1.CR3 …` | Flat-Korrektur (siehe unten) |
 | `--mondkante 1.5` | weiche Kante der schwarzen Mondscheibe in Pixeln |
@@ -144,6 +146,31 @@ Grenzen der Korrektur:
 Am Rand steht auch die rote Chromosphäre. Sie ist echt und liegt nur auf einer Seite, der robuste Kreisfit
 gewichtet sie deshalb herunter.
 
+## Korona-Filter (ab 1.3)
+
+Wahlweise ein Strukturfilter auf der linearen Fusion, vor der Entwicklung (`korona_filter.py`, im Tool dieselbe
+Rechnung). Alle drei arbeiten auf L = ln(Y) und ändern die Farbe nicht (RGB · exp(L′ − L)). Längen sind in
+Mondradien R angegeben, damit Tool und Skript bei verschiedener Auflösung dasselbe tun. Ringe liegen um die
+Sonnenmitte, die Mondscheibe bleibt, der Filter blendet zwischen R und 1,01 R ein.
+
+| Filter | Rechnung | Einstellungen |
+|--------|----------|---------------|
+| NRGF (Morgan, Habbal & Woo 2006) | je Ring (Breite R/100) Mittel m(r) und Streuung s(r) von L; L_f = m̄ + s̄·(L − m)/s, m̄ = m(1,25 R), s̄ = Median s(r) | Stärke (Mischung mit dem Original) |
+| FNRGF (Druckmüllerová, Morgan & Habbal 2011) | wie NRGF, m und s zusätzlich als Fourier-Reihe im Positionswinkel (64 Sektoren, gewichtete kleinste Quadrate) | Stärke, Ordnung K (Standard 8) |
+| Hochpass nach Druckmüller (vereinfacht) | Bänder D_k = B_(k−1) − B_k mit Gauß σ = R·(0,015; 0,04; 0,1; 0,25), jedes Band durch seinen örtlichen Effektivwert geteilt und mit dem typischen Wert wieder skaliert (untere Grenze 0,5 ×) | Stärke, Detail (Standard 2) |
+
+Einzelheiten:
+- FNRGF: Strafterm 10⁻³·k²·Σw je Ordnung, obere Hälfte der Ordnungen mit Kosinus gedämpft. In Ringen, die das Bild
+  nur teilweise abdeckt (Ecken), wird die Winkelabhängigkeit zwischen 90 % und 60 % gültiger Sektoren ausgeblendet.
+  Ohne das schwingt die Reihe auf dem Teilbogen auf; ein harter Wechsel war als Kreisbogen im Bild zu sehen.
+- Hochpass: Die Normierung gleicht Kontraste an. Schwache Strahlen werden relativ zu starken deutlicher, eine einzelne
+  starke Struktur wird dagegen auf ihr Umfeld heruntergeregelt. Den großräumigen Abfall behält er; den gleicht wie
+  bisher der Radialausgleich der Entwicklung aus.
+- Gauß als drei Boxfilter (Kovesi), Null-Rand, normierte Faltung; Änderung je Pixel höchstens ±ln(10⁴).
+- NRGF und FNRGF heben den Himmel auf die Helligkeit der inneren Korona: Bei Stärke 1 ist der Hintergrund hell. Mit
+  der Stärke (z. B. 0,5–0,8) bleibt ein Teil des natürlichen Abfalls.
+- Laufzeit in voller Auflösung (6984 × 4660): NRGF ≈ 5 s, FNRGF ≈ 20 s, Hochpass ≈ 20 s.
+
 ## Flat-Korrektur
 
 Ein Flat ist nicht nötig, wenn das Objektivprofil passt (siehe oben). Ohne Flat und ohne Profil bliebe die
@@ -183,5 +210,6 @@ Pixel dadurch von 27 841 auf 36 868.
 |------|--------|----------|
 | rawpy-Pipeline linear, Weißpunkt | `python tests/rawpy_linear_check.py IMG_9380.CR3` | 90D: Abweichung ≤ 1 Digit (voll), ≤ 1,5 Digit (halb), Achsenabschnitt ≤ 1 Digit; alle 17544 gesättigten Rohpixel als Clip markiert |
 | Synthetische Regression | `python tests/regression_synthetik.py [Arbeitsordner]` | 3 Serien, Drehung 0/0,6/1,2°, Streulicht in Serie 3; Versätze ≤ 0,18 px, Mond ≤ 0,04 px, Belichtung ≤ 0,7 %, Registrierung ≤ 0,21 px, Serie 3 ausgelassen |
-| Objektiv und Farbversatz | `python tests/objektiv_test.py` | Vignettierung und Farbquerfehler gleich lensfun; LCP-Leser; synthetisches Bayer-Mosaik mit bekanntem Versatz: gemessen ≤ 0,08 px daneben, nach Korrektur ≤ 0,16 px Rest |
+| Korona-Filter | `python tests/korona_vergleich.py [Ordner von tests/tool_korona.js]` | NRGF macht ein radiales Profil flach (Ringmittel ±0,001), FNRGF entfernt cos 2θ (0,50 → 0,005), Hochpass gleicht Strahlkontraste an (8,8 → 3,2); Tool = Skript bei gleicher Eingabe: \|ln(Tool/Skript)\| ≤ 2·10⁻⁶ |
+| Objektiv und Farbversatz | `python tests/objektiv_test.py` | Vignettierung und Farbquerfehler gleich lensfun; LCP-Leser (auch Hochformat); synthetisches Bayer-Mosaik mit bekanntem Versatz: gemessen ≤ 0,08 px daneben, nach Korrektur ≤ 0,16 px Rest |
 | Tool gegen Skript | `python tests/vergleich_tool.py <tool-HDR> <skript_linear32.tif> <parameter.json>` | echte CR3 (2 Serien, Skript voll, Tool 1400 px), mediane Abweichung der Helligkeit: Rand 0,75 %, innere Korona 0,46 %, mittlere 0,58 %, äußere 0,95 %; Farbe log(R/G), log(B/G) je ≤ 0,16 % |

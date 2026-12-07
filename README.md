@@ -71,8 +71,13 @@ und rechnet dieselben Schritte mit den Original-CR3s in 6984 × 4660 px. Die Anl
 den Farbquerfehler aus dem Objektivprofil (Lensfun oder Adobe-LCP). Den Farbversatz durch die Atmosphäre
 (die Sonne stand 6° hoch) misst es am Mondrand, beides vor dem Demosaicing.
 
+**Neu in v2.11**: Korona-Filter im Bereich Entwicklung: NRGF, FNRGF und ein Hochpass nach Druckmüller. Sie wirken auf
+die lineare Fusion vor der Entwicklung, in Ringen um die Sonnenmitte; die Mondscheibe bleibt unverändert. Das Skript
+rechnet dieselben Filter (`vollaufloesung/korona_filter.py`, Einstellung aus dem JSON). Der Export „TIFF 32 lin.“
+bleibt ungefiltert. Beschreibung der Mathematik: [vollaufloesung/README.md](vollaufloesung/README.md#korona-filter-ab-13).
+
 **Neu in v2.10**: Objektivprofil und Farbversatz auch im Tool (Schalter „Objektivprofil“ und „Farbversatz“ im
-Bereich Fusion, beide an). Das Objektiv steht in den RAW-Daten; die Vignettierung und der Farbquerfehler kommen
+Bedienfeld Mond, beide an). Das Objektiv steht in den RAW-Daten; die Vignettierung und der Farbquerfehler kommen
 aus dem eingebauten Lensfun-Auszug (EF 70-300mm f/4-5.6L IS USM) oder aus einer Adobe-LCP-Datei, die man zusammen
 mit den Bildern ins Fenster zieht (Lightroom: `C:\ProgramData\Adobe\CameraRaw\LensProfiles\1.0`). Rot und Blau
 werden auf die Mitte der Bayer-Blöcke gelegt, und der Versatz durch die Atmosphäre wird am Mondrand gemessen.
@@ -91,6 +96,8 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
   (braucht Node und `npm i playwright`; ohne GPU rechnet Chromium per SwiftShader).
   Geprüft werden Ausrichtung < 0,1 px, Mond < 0,1 px, Belichtungsfaktoren < 1 %, CPU = GPU
   und der Fallback bei überbelichteten Pixeln.
+- Korona-Filter: `node tests/tool_korona.js [URL] [Ordner]`, dann `python vollaufloesung/tests/korona_vergleich.py [Ordner]`
+  (Eigenschaften der Filter, Tool = Skript bei gleicher Eingabe).
 - Objektivkorrektur: `node tests/tool_objektiv.js` (Server wie oben). Profil gleich `objektiv.py` (Lensfun, LCP mit
   versetzter optischer Mitte), Photosite-Lage aus LibRaw `filters`/`flip`, synthetische Mondkante mit verschobenem
   Rot/Blau: gemessen und korrigiert auf ≤ 0,08 Arbeitspixel.
@@ -111,5 +118,6 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
 | `parameter` | `lo`, `hi`, `k`, `d0`, `d1`, `ev`, `bp`, `ks`, `gam`, `alpha`, `sat` … |
 | `bilder[]` | je Bild: `datei`, `t`, `evc`, `belichtungGemessen`, `zoneA`, `zoneB`, `dx`, `dy` |
 | `serien[]` | je Serie: `dateien`, `verwendet`, `drehungGrad`, `versatz`, `helligkeit`, `mond`, `farbversatz` |
+| `parameter.filterArt` … | Korona-Filter: `filterArt` (`aus`, `nrgf`, `fnrgf`, `hochpass`), `filterStaerke`, `filterOrdnung` (FNRGF), `filterDetail` (Hochpass) |
 | `objektiv` | `an`, `objektiv`, `brennweite`, `blende`, `pixelMm`, `quelle` (Lensfun/LCP), `vignettierung`, `farbquerfehler`, `blockmitte`, `farbversatz` (bearbeitete Serie) |
 | `…farbversatz` | `R`, `B` = Versatz Rot bzw. Blau gegen Grün in Pixeln voller Auflösung, `sR`, `sB` Standardfehler, `angewandt`, `richtungGrad`, `kleineAchseGrad`, `abweichungGrad` |

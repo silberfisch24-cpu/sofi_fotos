@@ -106,6 +106,17 @@ Einstellungen aus v2.7 (Belichtung, Kompression, Radialausgleich) passen deshalb
   B (+0,35, −0,65). Bei 1400 px Arbeitsbreite 0,2–0,5 px daneben. Rest nach der Korrektur ≤ 0,15 px. Tool gegen Skript (beide mit
   Korrektur): äußere Korona Versatz −0,2 % (vorher +1,5 % ohne Vignettierung im Tool).
 
+## Tool 2.11 / Skript 1.3: Korona-Filter (PR 7)
+
+- NRGF, FNRGF und Hochpass nach Druckmüller (vereinfacht) in `vollaufloesung/korona_filter.py` und `koronaFilter`
+  in `app.js`, gleiche Rechnung. Gleiche Eingabe ergibt im Tool und im Skript dasselbe bis auf Gleitkomma
+  (|ln| ≤ 2·10⁻⁶). Wichtig dafür: gleicher (oberer) Median, Geometrie in doppelter Genauigkeit.
+- Tool: `S.hdrLin` ist die lineare Fusion, `S.hdr` das gefilterte Bild. Neuer Auftrag `filter` zwischen `merge`
+  und `tone`, damit die Regler nicht neu fusionieren. „TIFF 32 lin.“ exportiert `S.hdrLin`.
+- QA-Folgepunkte aus PR 6: Bedienfeld im README korrigiert (Mond, nicht Fusion). LCP-Mitte und -Brennweite werden
+  bei flip 3/5/6 mitgedreht (Tool und Skript, getestet). Noch offen: Randsuche synthetisch ≈ 8 % zu klein,
+  `clip`/`mx` für R/B nicht verschoben (beides vernachlässigbar, siehe Review zu PR 6).
+
 ## Offene Punkte (Stand 07.12.2026)
 
 - Streulicht-Halo um den Mond.

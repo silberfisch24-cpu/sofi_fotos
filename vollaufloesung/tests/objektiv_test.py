@@ -109,6 +109,11 @@ with tempfile.TemporaryDirectory() as td:
     dm = max(abs(pm[k][q] - v) for k in ('vign', 'tca') for q, v in (('x0', x0s), ('y0', y0s)))
     check('LCP optische Mitte (B bzw. H)', dm < 0.02 * 1e-2 * W, f'x0 {pm["vign"]["x0"]:.2f} (soll {x0s:.2f}), '
           f'y0 {pm["vign"]["y0"]:.2f} (soll {y0s:.2f}, mit Dmax wäre es {(H - 1) / 2 - 0.04 * W:.2f})')
+    # Hochformat (LibRaw flip 6): Ausgabe H×W, Sensor-Versatz (+0,03 B, −0,04 H) wird zu (+0,04 H, +0,03 B)
+    p6 = O.profil(dict(ex, pixel_mm=pix), H, W, False, lcp=path2, quelle='lcp', flip=6)
+    x6, y6 = (H - 1) / 2 + 0.04 * H, (W - 1) / 2 + 0.03 * W
+    check('LCP optische Mitte im Hochformat', abs(p6['vign']['x0'] - x6) < 2 and abs(p6['vign']['y0'] - y6) < 2,
+          f'x0 {p6["vign"]["x0"]:.1f} (soll {x6:.1f}), y0 {p6["vign"]["y0"]:.1f} (soll {y6:.1f})')
 
 # ---------------------------------------------------------------- 3. Bayer-Mosaik mit verschobenem Rot/Blau
 import kerne as K  # noqa: E402
