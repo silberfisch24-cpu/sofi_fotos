@@ -67,7 +67,9 @@ Arbeitsauflösung (bis „RAW halbe Größe“).
 **Volle Auflösung**: Im Browser wäre die volle Sensorauflösung zu langsam. Dafür gibt es das Skript
 `vollaufloesung/finsternis_voll.py`. Es nimmt das exportierte JSON (oder ein exportiertes TIFF/PNG)
 und rechnet dieselben Schritte mit den Original-CR3s in 6984 × 4660 px. Die Anleitung steht in
-[vollaufloesung/README.md](vollaufloesung/README.md).
+[vollaufloesung/README.md](vollaufloesung/README.md). Ab Skript 1.2 korrigiert es ohne Flat die Vignettierung und
+den Farbquerfehler aus dem Objektivprofil (Lensfun oder Adobe-LCP). Den Farbversatz durch die Atmosphäre
+(die Sonne stand 6° hoch) misst es am Mondrand, beides vor dem Demosaicing.
 
 **Neu in v2.9**: Tageslicht ist jetzt der Standard-Weißabgleich. Die radiale Verstärkung wird zwischen den
 Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Auflösung Ringe ergab.

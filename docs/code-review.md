@@ -78,11 +78,23 @@ Einstellungen aus v2.7 (Belichtung, Kompression, Radialausgleich) passen deshalb
   Kopfkommentar in `tests/raw_dekodierung.js`.
 - Messwerte und Tests stehen in [vollaufloesung/README.md](../vollaufloesung/README.md).
 
+## Skript 1.2: Objektivprofil und atmosphärische Dispersion (PR 5)
+
+- Kein Flat vorhanden. Vignettierung und Farbquerfehler kommen aus dem Objektivprofil: Adobe-LCP, falls
+  Lightroom installiert ist, sonst der Lensfun-Auszug für das EF 70-300mm f/4-5.6L IS USM. Abgeglichen mit
+  lensfunpy.
+- Am Mondrand gemessen: Rot und Blau sind gegen Grün um ≈ 0,9 px versetzt, senkrecht und in Gegenrichtung.
+  Das ist atmosphärische Dispersion bei 6° Sonnenhöhe (≈ 3,9″, Abschätzung ≈ 4,6″), nicht das Objektiv
+  (dort nur ≈ 0,2 px am Mondort).
+- Wichtig für die Methode: Nach AHD-Demosaicing ist der Versatz kaum noch messbar, weil AHD die Rot- und
+  Blau-Kanten an Grün angleicht. Gemessen wird deshalb auf den Bayer-Ebenen (Halbbild mit Blockmitten-Lage),
+  korrigiert wird vor dem Demosaicing (`cfa_plane_warp`).
+
 ## Offene Punkte (Stand 07.12.2026)
 
-- Flat-Korrektur auch im Tool; Querfarbfehler-Korrektur (R/B gegen G skalieren) und Streulicht-Halo (eigener PR).
+- Im Tool: Objektivprofil (Vignettierung, Farbquerfehler) und Farbversatz-Messung wie im Skript 1.2; Streulicht-Halo.
 - Kopfkommentare in `mergeFrames`, `warpFrame`, `registerSeries`, `toneRGB`, `paramsJSON`.
-- sRGB-Kennzeichnung in PNG/TIFF16; Kanalversatz von R/B (±¼ px) bei „RAW halbe Größe“.
+- sRGB-Kennzeichnung in PNG/TIFF16; Kanalversatz von R/B (±¼ px) bei „RAW halbe Größe“ im Tool (im Skript mit 1.2 erledigt).
 
 - Echte GPU-Zeiten auf Christians PC (RTX 5070) stehen aus.
 - Ausrichtung und Mondsuche laufen single-thread.
