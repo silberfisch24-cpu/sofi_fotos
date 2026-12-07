@@ -1,0 +1,6 @@
+# Finsternis-Fusion in voller Auflösung – getestet mit Python 3.11 und diesen Versionen
+numpy>=2.0
+numba>=0.60
+rawpy>=0.24
+tifffile>=2024.1
+scipy>=1.13

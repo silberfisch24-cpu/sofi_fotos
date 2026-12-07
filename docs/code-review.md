@@ -4,7 +4,7 @@ Review vom 07.12.2026, ausführlicher Bericht als Claude-Dokument:
 <https://claude.ai/artifact/7PRikuvmMrnmak6nM8WVaP>
 
 Diese Datei fasst die Befunde zusammen und hält fest, was davon in der
-eingecheckten Version (`tool/finsternis-fusion.html`, jetzt v2.8) erledigt ist.
+eingecheckten Version (`tool/finsternis-fusion.html`, jetzt v2.9) erledigt ist.
 
 ## Hohe Priorität: Korrektheit
 
@@ -61,7 +61,25 @@ und zu flach, Clip-Grenze effektiv bei einem anderen Rohwert. Fix: `gamm:[1,1,0,
 stimmen die dekodierten Pixel exakt (0 Digit) mit rawpy überein. Test: `tests/raw_linear_check.py`.
 Einstellungen aus v2.7 (Belichtung, Kompression, Radialausgleich) passen deshalb nicht mehr 1:1.
 
+## v2.9 und Skript für volle Auflösung (PR 3)
+
+- **Radiale Verstärkung stufig**: Die Gain-Tabelle wurde bisher pro Bin konstant angewandt. In der
+  Arbeitsauflösung fiel das kaum auf, in voller Auflösung ergab es sichtbare konzentrische Ringe. Jetzt
+  wird zwischen den Bin-Mitten linear interpoliert, im Tool (CPU und WGSL) und im Skript gleich.
+- **Weißabgleich**: Tageslicht ist jetzt der Standard. Das Referenzbild einer Finsternis hat kein
+  neutrales Motiv, und Tageslicht-WB entspricht der Farbe der Korona als gestreutem Sonnenlicht.
+- **Flat-Korrektur** (nur Skript, `--flat`/`--flat-dark`): Ohne Flat bleibt die Vignettierung im Bild.
+  Sie ist auf die Bildmitte zentriert, die radiale Angleichung aber auf die Sonne, deshalb verfälscht sie
+  das Koronaprofil.
+- **Serien-Registrierung in voller Auflösung**: vorher mit σ = F glätten, sonst wird die
+  Varianz-Kosten an Halbpixel-Lagen verfälscht (synthetisch 1,1 px statt ≤ 0,21 px Fehler).
+- Messwerte und Tests stehen in [vollaufloesung/README.md](../vollaufloesung/README.md).
+
 ## Offene Punkte (Stand 07.12.2026)
+
+- Flat-Korrektur auch im Tool; Querfarbfehler-Korrektur (R/B gegen G skalieren) und Streulicht-Halo (eigener PR).
+- Kopfkommentare in `mergeFrames`, `warpFrame`, `registerSeries`, `toneRGB`, `paramsJSON`.
+- sRGB-Kennzeichnung in PNG/TIFF16; Kanalversatz von R/B (±¼ px) bei „RAW halbe Größe“.
 
 - Echte GPU-Zeiten auf Christians PC (RTX 5070) stehen aus.
 - Ausrichtung und Mondsuche laufen single-thread.

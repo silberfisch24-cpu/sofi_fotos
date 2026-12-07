@@ -1,0 +1,1027 @@
+#!/usr/bin/env python3
+"""Finsternis-Fusion in voller Auflösung.
+
+Konventionen (wie im Tool, damit die JSON-Werte direkt passen):
+- Pixelkoordinaten: Mitte des Pixels (x, y) liegt auf ganzen Zahlen, x nach rechts, y nach unten.
+- Umrechnung Arbeitspixel (Tool) → Ausgabepixel: X = (x + 0,5)·F − 0,5, Längen und Versätze ×F.
+  F = faktorZuQuelle aus dem JSON, ×2, wenn das Tool aus „RAW halbe Größe“ rechnete und hier voll gerechnet wird.
+- Verschiebung d eines Bilds: ausgerichtet(x) = Bild(x + d); d ist relativ zum Referenzbild.
+- Helligkeiten sind linear, normiert auf den Weißpunkt (0…1 je Rohkanal). Das fusionierte HDR ist in
+  „Wert bei der längsten Belichtung der Serie“ angegeben: Bild_i · e_max / e_i.
+- Belichtung e_i = t · (ISO/100) / Blende² (oder aus den Bilddaten gemessen), × 2^EV-Korrektur.
+
+Wendet die im Browser-Tool (Finsternis-Fusion v2.6) exportierten Parameter auf die
+Original-RAWs an: gleiche Verfahren wie im Tool, aber in voller Sensorauflösung.
+Ausrichtung, Belichtungsmessung, Mondrand und Serien-Registrierung werden in voller
+Auflösung nachgemessen (die Werte aus dem JSON dienen als Startwerte); Fusion,
+Serien-Mittelung und Entwicklung übernehmen die Regler aus dem JSON.
+
+Aufruf (Beispiel):
+    python finsternis_voll.py finsternis-fusion-parameter.json --ordner "Y:\\Fotos\\2026\\08\\12" --ausgabe ergebnis
+"""
+import argparse
+import json
+import math
+import os
+import re
+import struct
+import sys
+import time
+import zlib
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+
+VERSION = '1.0'
+CLIP = 0.985
+RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
+TIFX = re.compile(r'\.tiff?$', re.I)
+DEG = math.pi / 180
+
+T0 = time.time()
+
+
+def log(msg):
+    print(f'[{time.time() - T0:7.1f} s] {msg}', flush=True)
+
+
+# ====================================================================== Parameter lesen
+def read_params(path):
+    """JSON direkt oder aus TIFF-ImageDescription / PNG-tEXt „Description“ (Export des Tools)."""
+    low = path.lower()
+    if low.endswith('.json'):
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+    if TIFX.search(low):
+        import tifffile
+        with tifffile.TiffFile(path) as t:
+            return json.loads(t.pages[0].description)
+    if low.endswith('.png'):
+        data = open(path, 'rb').read()
+        pos = 8
+        while pos < len(data):
+            n, typ = struct.unpack('>I4s', data[pos:pos + 8])
+            body = data[pos + 8:pos + 8 + n]
+            if typ == b'tEXt':
+                k, _, v = body.partition(b'\0')
+                if k == b'Description':
+                    return json.loads(v.decode('latin-1'))
+            pos += 12 + n
+    raise SystemExit(f'Keine Parameter in {path} gefunden.')
+
+
+def find_files(root, names):
+    want = {n.lower(): n for n in names}
+    found = {}
+    for dp, _, fs in os.walk(root):
+        for f in fs:
+            k = f.lower()
+            if k in want and want[k] not in found:
+                found[want[k]] = os.path.join(dp, f)
+    miss = [n for n in names if n not in found]
+    if miss:
+        raise SystemExit(f'Nicht gefunden unter {root}: {", ".join(miss)}')
+    return [found[n] for n in names]
+
+
+def t_from_name(n):
+    m = re.search(r'(?:^|[_\s-])1[_/-](\d{1,5})(?=[_\s.\-s]|$)', n, re.I)
+    if m:
+        return 1 / float(m.group(1))
+    m = re.search(r'(\d+(?:[.,]\d+)?)\s*s(?:ec)?(?=[_\s.\-]|$)', n, re.I)
+    if m:
+        return float(m.group(1).replace(',', '.'))
+    return float('nan')
+
+
+# ====================================================================== Dekodieren
+def decode(path, half, demosaic, flat=None):
+    """Liest eine RAW (oder lineares TIFF) linear, ohne Weißabgleich und ohne Farbmatrix (wie das Tool).
+
+    Rückgabe: cam (H, W, 3) float32 in 0…1 (Rohkanäle nach Demosaicing, Weißpunkt = 1),
+    mx = größter Rohkanal je Pixel (für die Sättigungsgewichte), clip = 255 wo mx ≥ CLIP.
+    Clipping wird VOR Flat-Division, Weißabgleich und Matrix bestimmt (Rohsättigung).
+    flat: optional (H, W, 3), auf 1 normiert; cam wird dadurch geteilt (Vignettierung)."""
+    name = os.path.basename(path)
+    if RAWX.search(name):
+        import rawpy
+        with rawpy.imread(path) as r:
+            img = r.postprocess(half_size=half, output_bps=16, gamma=(1, 1), no_auto_bright=True,
+                                use_camera_wb=False, use_auto_wb=False, user_wb=[1, 1, 1, 1],
+                                output_color=rawpy.ColorSpace.raw, highlight_mode=rawpy.HighlightMode.Clip,
+                                adjust_maximum_thr=0.0,  # fester Weißpunkt (wie Tool v2.7), nicht pro Bild
+                                demosaic_algorithm=getattr(rawpy.DemosaicAlgorithm, demosaic))
+            cm = np.array(r.color_matrix, dtype=np.float64)[:3, :3]
+            def norm(a):
+                a = list(a)
+                return [a[0] / a[1], 1.0, a[2] / a[1]] if len(a) >= 3 and a[1] > 0 and a[0] > 0 and a[2] > 0 else None
+            color = {'cam': norm(r.camera_whitebalance), 'pre': norm(r.daylight_whitebalance),
+                     'M': cm if np.isfinite(cm).all() and np.abs(cm).max() > 1e-6 else None}
+            o = r.other if hasattr(r, 'other') else None
+            ts = getattr(o, 'timestamp', 0) or 0
+            meta = {'t': float(getattr(o, 'shutter_speed', 0) or getattr(o, 'shutter', 0) or 0), 'iso': float(getattr(o, 'iso_speed', 0) or 0),
+                    'ap': float(getattr(o, 'aperture', 0) or 0), 'ts': ts.timestamp() if hasattr(ts, 'timestamp') else float(ts)}
+        cam = img.astype(np.float32)
+        cam *= 1 / 65535
+        del img
+    elif TIFX.search(name):
+        import tifffile
+        d = tifffile.imread(path)
+        if d.ndim != 3 or d.shape[2] < 3:
+            raise SystemExit(f'{name}: nur RGB-TIFF wird unterstützt.')
+        d = d[:, :, :3]
+        if d.dtype == np.uint16:
+            cam = d.astype(np.float32) / 65535
+        elif d.dtype == np.uint8:
+            x = d.astype(np.float32) / 255
+            cam = np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4).astype(np.float32)
+        else:
+            cam = np.maximum(d.astype(np.float32), 0)
+        color = None
+        meta = {'t': t_from_name(name), 'iso': 0.0, 'ap': 0.0, 'ts': 0.0}
+    else:
+        raise SystemExit(f'{name}: Format nicht unterstützt (RAW oder TIFF).')
+    mx = cam.max(axis=2)
+    clip = np.where(mx >= CLIP, 255, 0).astype(np.uint8)
+    if flat is not None:
+        if flat.shape != cam.shape:
+            raise SystemExit(f'{name}: Flat hat eine andere Größe ({flat.shape[1]}×{flat.shape[0]}) als das Bild.')
+        cam /= flat
+    return {'name': name, 'cam': cam, 'mx': mx, 'clip': clip, 'color': color, 'meta': meta}
+
+
+def build_flat(files, dark_files, half, demosaic, threads):
+    """Master-Flat: Mittel der Flats minus Mittel der Flat-Darks/Bias, je Kanal auf den Median der
+    Bildmitte normiert und leicht geglättet (σ = 4 px gegen Rauschen; Vignettierung ist großräumig)."""
+    from scipy import ndimage
+
+    def mean_of(fs):
+        with ThreadPoolExecutor(max_workers=max(1, min(len(fs), threads, 4))) as ex_:
+            acc = None
+            for f in ex_.map(lambda p: decode(p, half, demosaic)['cam'], fs):
+                acc = f.astype(np.float64) if acc is None else acc + f
+        return acc / len(fs)
+
+    fl = mean_of(files)
+    if dark_files:
+        fl -= mean_of(dark_files)
+    H, W, _ = fl.shape
+    c = fl[H // 2 - H // 8:H // 2 + H // 8, W // 2 - W // 8:W // 2 + W // 8]
+    for k in range(3):
+        fl[..., k] = ndimage.gaussian_filter(fl[..., k], 4) / np.median(c[..., k])
+    fl = np.clip(fl, 0.05, None).astype(np.float32)
+    log(f'Flat aus {len(files)} Bild(ern){f" minus {len(dark_files)} Dark/Bias" if dark_files else ""}: '
+        f'Rand/Mitte {float(np.median(fl[:H // 10, :W // 10])):.3f} (Ecke oben links)')
+    return fl
+
+
+def exif_exps(fr):
+    use_ia = len(fr) > 0 and all(f['iso'] > 0 and f['ap'] > 0 for f in fr)
+    return [max(1e-9, f['t']) * ((f['iso'] / 100) / (f['ap'] ** 2) if use_ia else 1) for f in fr]
+
+
+# ====================================================================== Ausrichtung in einer Serie
+def build_pyr(K, f, e, lo, hi, levels):
+    H, W = f['mx'].shape
+    ly = np.empty((H, W), np.float32)
+    v = np.empty((H, W), np.uint8)
+    K.pyr_level0(f['cam'], f['mx'], f['clip'], e, lo, hi, ly, v)
+    out = [(ly, v)]
+    for _ in range(levels):
+        a, av = out[-1]
+        h2, w2 = a.shape[0] >> 1, a.shape[1] >> 1
+        l2 = np.empty((h2, w2), np.float32)
+        v2 = np.empty((h2, w2), np.uint8)
+        K.pyr_down(a, av, l2, v2)
+        out.append((l2, v2))
+    return out
+
+
+def lk_refine(K, A, B, dx, dy):
+    al, av = A
+    bl, bv = B
+    dummy = np.zeros((1, 1), np.uint8)
+    for _ in range(8):
+        ix, iy = math.floor(dx), math.floor(dy)
+        h00, h01, h02, h11, h12, h22, g0, g1, g2, n = K.lk_accum(al, av, bl, bv, ix, iy, dx - ix, dy - iy, dummy, False)
+        if n < 50:
+            return None
+        M = np.array([[h00, h01, -h02], [h01, h11, -h12], [-h02, -h12, h22]])
+        rhs = np.array([g0, g1, -g2])
+        try:
+            sol = np.linalg.solve(M, rhs)
+        except np.linalg.LinAlgError:
+            return None
+        ddx, ddy = sol[0], sol[1]
+        if not (np.isfinite(ddx) and np.isfinite(ddy)):
+            return None
+        dx += float(np.clip(ddx, -0.5, 0.5))
+        dy += float(np.clip(ddy, -0.5, 0.5))
+        if abs(ddx) < 0.002 and abs(ddy) < 0.002:
+            break
+    return dx, dy
+
+
+def int_search(K, A, B, cx0, cy0, r):
+    al, av = A
+    bl, bv = B
+    nv = min(int(av.sum(dtype=np.int64)), int(bv.sum(dtype=np.int64)))
+    minc = max(25, round(0.3 * nv))
+    dummy = np.zeros((1, 1), np.uint8)
+    be, nx, ny = np.inf, cx0, cy0
+    for dy in range(cy0 - r, cy0 + r + 1):
+        for dx in range(cx0 - r, cx0 + r + 1):
+            e = K.ssd(al, av, bl, bv, dx, dy, dummy, False, minc)
+            if e < be:
+                be, nx, ny = e, dx, dy
+    return (nx, ny) if np.isfinite(be) else None
+
+
+def align_pair(K, pa, pb, search_full, init=None):
+    """Wie alignPair im Tool, aber über eine tiefere Pyramide: ganzzahlige Suche grob → fein,
+    Lucas-Kanade-Subpixel auf Stufe 1 und 0."""
+    Lc = len(pa) - 1
+    if init is None:
+        r = math.ceil(search_full / 2 ** Lc) + 1
+        best = int_search(K, pa[Lc], pb[Lc], 0, 0, r)
+        start = Lc - 1
+    else:
+        L = min(2, Lc)
+        best = int_search(K, pa[L], pb[L], round(init[0] / 2 ** L), round(init[1] / 2 ** L), 3)
+        start = L - 1
+    if best is None:
+        return None
+    bx, by = best
+    for lv in range(start, 0, -1):
+        b = int_search(K, pa[lv], pb[lv], bx * 2, by * 2, 2)
+        if b is None:
+            return None
+        bx, by = b
+    lk = lk_refine(K, pa[1], pb[1], float(bx), float(by))
+    fx, fy = (lk if lk and abs(lk[0] - bx) <= 1.5 and abs(lk[1] - by) <= 1.5 else (bx, by))
+    fx, fy = fx * 2, fy * 2
+    lk0 = lk_refine(K, pa[0], pb[0], fx, fy)
+    if lk0 and abs(lk0[0] - fx) <= 1.5 and abs(lk0[1] - fy) <= 1.5:
+        return lk0
+    return fx, fy
+
+
+def auto_align(K, fr, ex, ref, p, F, init=None):
+    n = len(fr)
+    order = sorted(range(n), key=lambda i: ex[i])
+    ref_pos = order.index(ref)
+    search_full = p.get('search', 24) * F
+    levels = max(2, int(round(math.log2(max(1.0, F)))) + 2)
+    log(f'  Pyramiden ({levels + 1} Stufen) …')
+    pyr = [build_pyr(K, fr[i], ex[i], p['lo'], p['hi'], levels) for i in order]
+    sh = [None] * n
+    sh[ref] = (0.0, 0.0)
+    bad = []
+
+    def step(pos, npos):
+        i, k = order[pos], order[npos]
+        ini = None
+        if init is not None:
+            ini = (init[i][0] - init[k][0], init[i][1] - init[k][1])
+        r = align_pair(K, pyr[pos], pyr[npos], search_full, ini)
+        if r is None:
+            bad.append(fr[i]['name'])
+            r = ini if ini is not None else (0.0, 0.0)
+        sh[i] = (sh[k][0] + r[0], sh[k][1] + r[1])
+
+    for q in range(ref_pos + 1, n):
+        step(q, q - 1)
+    for q in range(ref_pos - 1, -1, -1):
+        step(q, q + 1)
+    return sh, bad
+
+
+# ====================================================================== Belichtung messen
+def calibrate(K, al, ex, ref, p):
+    n = len(ex)
+    if n < 2:
+        return list(ex), []
+    order = sorted(range(n), key=lambda i: ex[i])
+    lim = p['hi'] * 0.85
+    floor = max(0.02, p['lo'] * 5)
+    rs = []
+    for q in range(n - 1):
+        i, k = order[q], order[q + 1]
+        vals = K.calib_pair(al[i], al[k], lim, floor, 7)
+        exif_r = math.log(ex[k] / ex[i])
+        r = float('nan')
+        if len(vals) >= 200:
+            r = float(np.median(vals))
+            if abs(r - exif_r) > math.log(2):
+                r = float('nan')
+        rs.append({'r': r, 'exifR': exif_r, 'n': int(len(vals))})
+    em = [0.0] * n
+    rp = order.index(ref)
+    em[ref] = ex[ref]
+    for q in range(rp, n - 1):
+        x = rs[q]
+        em[order[q + 1]] = em[order[q]] * math.exp(x['r'] if math.isfinite(x['r']) else x['exifR'])
+    for q in range(rp - 1, -1, -1):
+        x = rs[q]
+        em[order[q]] = em[order[q + 1]] / math.exp(x['r'] if math.isfinite(x['r']) else x['exifR'])
+    return em, rs
+
+
+# ====================================================================== Mond
+def fit_circle(pts):
+    use = pts
+    for it in range(3):
+        n = len(use)
+        if n < 6:
+            return None
+        m = use.mean(axis=0)
+        x = use[:, 0] - m[0]
+        y = use[:, 1] - m[1]
+        z = x * x + y * y
+        A = np.array([[np.sum(x * x), np.sum(x * y), np.sum(x)], [np.sum(x * y), np.sum(y * y), np.sum(y)], [np.sum(x), np.sum(y), n]])
+        b = -np.array([np.sum(x * z), np.sum(y * z), np.sum(z)])
+        try:
+            D, E, Fc = np.linalg.solve(A, b)
+        except np.linalg.LinAlgError:
+            return None
+        cx, cy = -D / 2, -E / 2
+        r = math.sqrt(max(0.0, cx * cx + cy * cy - Fc))
+        e = np.abs(np.hypot(x - cx, y - cy) - r)
+        if it == 2:
+            return {'cx': cx + m[0], 'cy': cy + m[1], 'r': r, 'rms': float(np.sqrt(np.mean(e * e))), 'n': n}
+        keep = np.argsort(e)[:int(len(e) * 0.93)]
+        use = use[keep]
+
+
+def fit_circle_robust(pts):
+    c = fit_circle(pts)
+    if not c:
+        return None
+    use = pts
+    for _ in range(4):
+        d = np.abs(np.hypot(pts[:, 0] - c['cx'], pts[:, 1] - c['cy']) - c['r'])
+        lim = max(0.5, 3 * np.sort(d)[len(d) >> 1])
+        k = pts[d < lim]
+        if len(k) < 12:
+            break
+        use = k
+        c2 = fit_circle(use)
+        if not c2:
+            break
+        c = c2
+    e = np.hypot(use[:, 0] - c['cx'], use[:, 1] - c['cy']) - c['r']
+    c['rms'] = float(np.sqrt(np.mean(e * e)))
+    c['n'] = len(use)
+    return c
+
+
+def fit_ellipse_rays(c):
+    """r(θ) = R + a·cos2θ + b·sin2θ + e·cosθ + f·sinθ (wie fitEllipseRays im Tool)."""
+    P = c['pts']
+    cx, cy = c['cx'], c['cy']
+    keep = None
+    out = None
+    for _ in range(4):
+        dx = P[:, 0] - cx
+        dy = P[:, 1] - cy
+        r = np.hypot(dx, dy)
+        t = np.arctan2(dy, dx)
+        A = np.stack([np.ones_like(t), np.cos(2 * t), np.sin(2 * t), np.cos(t), np.sin(t)], 1)
+        sel = keep if keep is not None else np.ones(len(r), bool)
+        try:
+            x, *_ = np.linalg.lstsq(A[sel], r[sel], rcond=None)
+        except np.linalg.LinAlgError:
+            return None
+        resid = np.abs(r - A @ x)
+        sd = np.sort(resid[sel])
+        lim = max(0.5, 3 * sd[len(sd) >> 1])
+        keep = resid < lim
+        m = int(keep.sum())
+        cx += x[3]
+        cy += x[4]
+        amp = math.hypot(x[1], x[2])
+        out = {'R': x[0], 'amp': amp, 'phi': 0.5 * math.atan2(x[2], x[1]) / DEG, 'rms': float(np.sqrt(np.mean(resid[keep] ** 2))), 'm': m}
+    se = out['rms'] * math.sqrt(2 / out['m'])
+    if not (out['amp'] > 0.25 and out['amp'] > 5 * se and out['amp'] < 0.03 * out['R']):
+        return None
+    return {'cx': cx, 'cy': cy, 'a': out['R'] + out['amp'], 'q': (out['R'] - out['amp']) / (out['R'] + out['amp']), 'phi': out['phi'], 'rms': out['rms']}
+
+
+def bilin(img, x, y):
+    H, W = img.shape[:2]
+    x0 = np.floor(x).astype(np.int64)
+    y0 = np.floor(y).astype(np.int64)
+    ok = (x0 >= 0) & (y0 >= 0) & (x0 < W - 1) & (y0 < H - 1)
+    x0c = np.clip(x0, 0, W - 2)
+    y0c = np.clip(y0, 0, H - 2)
+    fx = (x - x0c)
+    fy = (y - y0c)
+    if img.ndim == 3:
+        fx = fx[..., None]
+        fy = fy[..., None]
+    v = (img[y0c, x0c] * (1 - fx) + img[y0c, x0c + 1] * fx) * (1 - fy) + (img[y0c + 1, x0c] * (1 - fx) + img[y0c + 1, x0c + 1] * fx) * fy
+    if img.ndim == 3:
+        v[~ok] = np.nan
+    else:
+        v = np.where(ok, v, np.nan)
+    return v
+
+
+def samp_al(a, x, y):
+    """Bilinear: (lum, w, m) eines ausgerichteten Bilds an (x, y)."""
+    v = bilin(a, x, y)
+    lum = 0.2126 * v[..., 0] + 0.7152 * v[..., 1] + 0.0722 * v[..., 2]
+    return lum, v[..., 3], v[..., 4]
+
+
+def refine_limb(al, order, c0, hi, F, spanF=0.15, lenient=False):
+    """Mondrand subpixelgenau: steilster Helligkeitsanstieg auf radialen Strahlen (refineLimb im Tool)."""
+    pick = fb = -1
+    fb_med = -1
+    t = np.arange(72) / 72 * 2 * math.pi
+    for i in order:
+        xs = np.concatenate([c0['cx'] + rr * c0['r'] * np.cos(t) for rr in (1.03, 1.06)])
+        ys = np.concatenate([c0['cy'] + rr * c0['r'] * np.sin(t) for rr in (1.03, 1.06)])
+        lum, w, m = samp_al(al[i], xs, ys)
+        bad = ~(w > 0.5) | (m > hi)
+        good = lum[~bad]
+        med = float(np.sort(good)[len(good) >> 1]) if len(good) else 0.0
+        fc = bad.sum() / 144
+        if fc < 0.1 and med > 0.03:
+            pick = i
+            break
+        if fc < 0.35 and med > fb_med:
+            fb, fb_med = i, med
+    if pick < 0:
+        pick = fb
+    if pick < 0:
+        return None
+    N = int(round(np.clip(2 * math.pi * c0['r'] / 1.2, 90, 3600)))
+    span = max(5 * F, spanF * c0['r'])
+    st = 0.25
+    Kn = int(round(2 * span / st))
+    th = np.arange(N) / N * 2 * math.pi
+    rr = c0['r'] - span + np.arange(Kn + 1) * st
+    X = c0['cx'] + rr[None, :] * np.cos(th)[:, None]
+    Y = c0['cy'] + rr[None, :] * np.sin(th)[:, None]
+    lum, w, m = samp_al(al[pick], X, Y)
+    ok = np.all(w > 0.5, axis=1)
+    if not lenient:
+        ok &= np.all(m < hi * 0.98, axis=1)
+    kern = np.array([1, 2, 3, 2, 1], float)
+    pts = []
+    for a in np.nonzero(ok)[0]:
+        prof = lum[a]
+        num = np.convolve(prof, kern, 'same')
+        den = np.convolve(np.ones_like(prof), kern, 'same')
+        sm = num / den
+        d = sm[3:Kn] - sm[1:Kn - 2]           # sm[j+1]-sm[j-1] für j = 2 … K-2
+        bj = int(np.argmax(d)) + 2
+        bd = d[bj - 2]
+        if not (bd > 0) or bj < 3 or bj > Kn - 3:
+            continue
+        inside, outside = sm[1], sm[Kn - 1]
+        if not (outside > 3 * max(inside, 1e-4) + 0.0015):
+            continue
+        dm = sm[bj] - sm[bj - 2]
+        dp = sm[bj + 2] - sm[bj]
+        dd = dm - 2 * bd + dp
+        off = float(np.clip(0.5 * (dm - dp) / dd, -0.5, 0.5)) if abs(dd) > 1e-12 else 0.0
+        r = c0['r'] - span + (bj + off) * st
+        pts.append((c0['cx'] + r * math.cos(th[a]), c0['cy'] + r * math.sin(th[a])))
+    if len(pts) < N * 0.25:
+        return None if lenient else refine_limb(al, order, c0, hi, F, spanF, True)
+    pts = np.array(pts)
+    c = fit_circle_robust(pts)
+    if not c or abs(c['r'] - c0['r']) > max(spanF * c0['r'], span):
+        return None
+    c.update(lenient=lenient, pts=pts, frame=pick, rays=len(pts), N=N)
+    return c
+
+
+def moon_candidates(al, order, F):
+    """Grobe Mondsuche auf verkleinertem Bild (wie moonCandidates im Tool, Zusammenhangskomponenten)."""
+    from scipy import ndimage
+    b = max(1, int(round(F)))
+    n, H, W, _ = al.shape
+    h, w = H // b, W // b
+    cands = []
+    for i in order:
+        a = al[i, :h * b, :w * b]
+        lum = (0.2126 * a[..., 0] + 0.7152 * a[..., 1] + 0.0722 * a[..., 2]).reshape(h, b, w, b).mean(axis=(1, 3))
+        wt = a[..., 3].reshape(h, b, w, b).mean(axis=(1, 3))
+        for thr in (0.015, 0.004, 0.001, 0.0003):
+            dark = (wt > 0) & (lum < thr)
+            lab, nl = ndimage.label(dark)
+            if nl == 0:
+                continue
+            border = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]])))
+            cnt = np.bincount(lab.ravel())
+            for L in range(1, nl + 1):
+                if L in border or cnt[L] < 400 or cnt[L] > 0.6 * h * w:
+                    continue
+                m = lab == L
+                er = ndimage.binary_erosion(m)
+                ys, xs = np.nonzero(m & ~er)
+                c = fit_circle(np.stack([xs, ys], 1).astype(float))
+                if not c or c['r'] < 10:
+                    continue
+                fill = cnt[L] / (math.pi * c['r'] ** 2)
+                score = c['rms'] / c['r'] + abs(1 - fill) * 0.5
+                cands.append({'cx': (c['cx'] + 0.5) * b - 0.5, 'cy': (c['cy'] + 0.5) * b - 0.5, 'r': c['r'] * b, 'score': score, 'i': i})
+    return sorted(cands, key=lambda c: c['score'])
+
+
+def fit_moon(al, ex, hi, F, init=None, ellipse=True):
+    order = sorted(range(len(ex)), key=lambda i: ex[i])
+    starts = []
+    if init:
+        starts.append(dict(init))
+    if not starts:
+        c = moon_candidates(al, order, F)
+        if not c:
+            return None
+        starts.append(c[0])
+    c0 = starts[0]
+    ref = None
+    if init:
+        ref = refine_limb(al, order, c0, hi, F, 0.04)
+    if ref is None:
+        ref = refine_limb(al, order, c0, hi, F, 0.15)
+        if ref:
+            r2 = refine_limb(al, order, ref, hi, F, 0.04)
+            if r2:
+                ref = r2
+    if ref is None:
+        res = {'cx': c0['cx'], 'cy': c0['cy'], 'r': c0['r'], 'q': init.get('q', 1) if init else 1,
+               'phi': init.get('phi', 0) if init else 0, 'src': 'JSON' if init else 'Schwelle'}
+        return res
+    ell = fit_ellipse_rays(ref) if ellipse else None
+    res = {'cx': ref['cx'], 'cy': ref['cy'], 'r': ref['r'], 'q': 1.0, 'phi': 0.0, 'src': 'Randkante',
+           'frame': ref['frame'], 'rays': ref['rays'], 'N': ref['N'], 'rms': ref['rms'], 'lenient': ref['lenient']}
+    if ell:
+        res.update(cx=ell['cx'], cy=ell['cy'], r=ell['a'], q=ell['q'], phi=ell['phi'], rms=ell['rms'])
+    return res
+
+
+def moon_args(m):
+    ph = (m.get('phi') or 0) * DEG
+    q = m.get('q') or 1
+    return m['cx'], m['cy'], m['r'], math.cos(ph), math.sin(ph), 1 / q
+
+
+# ====================================================================== eine Serie
+def process_series(K, files, p, color, F, half, demosaic, threads, tpl=None, ref=None, init_shift=None,
+                   init_moon=None, ellipse=True, t_override=None, label='', flat=None):
+    """Eine Serie wie im Tool: dekodieren → nach Belichtung sortieren → gemeinsamer WB + Matrix →
+    ausrichten (Kette benachbarter Belichtungen, Lucas-Kanade) → verschieben → Belichtung messen → Mondrand.
+    init_shift: Versätze aus dem JSON (Ausgabepixel) als Startwerte; init_moon: Mond aus dem JSON."""
+    log(f'{label}: {len(files)} Dateien dekodieren …')
+    with ThreadPoolExecutor(max_workers=max(1, min(len(files), threads, 7))) as ex_:
+        fr = list(ex_.map(lambda f: decode(f, half, demosaic, flat), files))
+    shp = fr[0]['cam'].shape
+    for f in fr:
+        if f['cam'].shape != shp:
+            raise SystemExit(f'{f["name"]} hat eine andere Bildgröße als {fr[0]["name"]}.')
+        f.update(f.pop('meta'))
+        if t_override and f['name'] in t_override:
+            f['t'] = t_override[f['name']]
+        if not (f['t'] > 0):
+            f['t'] = 1.0
+    ex0 = exif_exps(fr)
+    order = sorted(range(len(fr)), key=lambda i: ex0[i])
+    fr = [fr[i] for i in order]
+    n = len(fr)
+    for i, f in enumerate(fr):
+        if tpl and len(tpl) == n:
+            f['zoneA'], f['zoneB'], f['evc'] = tpl[i]['zoneA'], tpl[i]['zoneB'], tpl[i].get('evc', 0) or 0
+        else:
+            f['zoneA'], f['zoneB'], f['evc'] = i < math.ceil(n / 2), True, 0
+    if ref is None:
+        ref = (n - 1) // 2
+    # Farbe
+    mul = np.array(color['mul'], np.float64)
+    M = np.array(color['M'], np.float64) if color.get('M') is not None else np.eye(3)
+    for f in fr:
+        if f['color'] is None:
+            K.apply_color(f['cam'], np.ones(3), np.eye(3), False, f['cam'])
+        else:
+            K.apply_color(f['cam'], mul, M, color.get('M') is not None, f['cam'])
+    ex = exif_exps(fr)
+    H, W = fr[0]['mx'].shape
+    log(f'{label}: ausrichten ({W}×{H}) …')
+    sh, bad = auto_align(K, fr, ex, ref, p, F, init_shift)
+    if bad:
+        log(f'  Achtung: kein ausreichender Überlapp bei {", ".join(bad)}')
+    al = np.empty((n, H, W, 5), np.float32)
+    for i, f in enumerate(fr):
+        K.warp_frame(f['cam'], f['clip'], f['mx'], sh[i][0], sh[i][1], al[i])
+        f['cam'] = f['mx'] = f['clip'] = None
+    log(f'{label}: Belichtung messen …')
+    em, rs = calibrate(K, al, ex, ref, p)
+    eff = [((em[i] if p.get('meas', True) and em[i] > 0 else ex[i]) * 2 ** (fr[i]['evc'] or 0)) for i in range(n)]
+    log(f'{label}: Mondrand …')
+    moon = fit_moon(al, eff, p['hi'], F, init_moon, ellipse)
+    if moon is None:
+        raise RuntimeError('Mond nicht gefunden')
+    log(f'  Mond ({moon["cx"]:.2f}, {moon["cy"]:.2f}) r {moon["r"]:.2f} px, Abplattung {(1 - moon["q"]) * 100:.2f} %, {moon["src"]}'
+        + (f', {moon["rays"]}/{moon["N"]} Strahlen, ±{moon["rms"]:.2f} px' if 'rays' in moon else ''))
+    return {'al': al, 'frames': [{k: f[k] for k in ('name', 't', 'iso', 'ap', 'ts', 'zoneA', 'zoneB', 'evc')} for f in fr],
+            'shifts': sh, 'exif': ex, 'em': em, 'calib': rs, 'ex': eff, 'moon': moon, 'ref': ref, 'W': W, 'H': H}
+
+
+def merge_series(K, s, p, want_b):
+    """Zonen-Fusion (mergeFrames im Tool). Ergebnis in „Wert bei längster Belichtung“; outB = Zone-B-Wert."""
+    al, ex = s['al'], np.array(s['ex'], np.float64)
+    fr = s['frames']
+    idxA = [i for i, f in enumerate(fr) if f['zoneA']]
+    idxB = [i for i, f in enumerate(fr) if f['zoneB']]
+    if not idxA:
+        idxA = idxB[:]
+    if not idxB:
+        idxB = idxA[:]
+    if not idxA:
+        idxA = idxB = list(range(len(fr)))
+    same = idxA == idxB
+    H, W = s['H'], s['W']
+    out = np.empty((H, W, 3), np.float32)
+    outB = np.empty((H, W, 3), np.float32) if want_b else np.empty((1, 1, 3), np.float32)
+    cx, cy, R, c, sn, iq = moon_args(s['moon'])
+    K.merge(al, ex, np.array(idxA, np.int64), np.array(idxB, np.int64), same, p['lo'], p['hi'], p['k'], p['d0'], p['d1'],
+            cx, cy, R, c, sn, iq, out, outB, want_b)
+    return out, (outB if want_b else None), float(ex.max())
+
+
+# ====================================================================== Serien registrieren
+def register_series(K, refL, ref_moon, Lb, mov_moon, F, init=None, npts=(20000, 200000), trunc=0.0):
+    """Serie an der Korona auf die Referenz legen (registerSeries im Tool):
+    q = Rot(θ)·(p − c) + c + t mit c = Mondmitte der Referenz; Kosten = Varianz der Log-Differenz im Ring
+    1,15…4 R (Mond der Serie ausgeblendet). Suchraster aus dem Tool, Versätze in Ausgabepixeln (×F).
+
+    Bewusste Abweichung vom Tool, nötig erst in voller Auflösung: refL und Lb werden vorher mit σ = F
+    geglättet (smooth_for_registration, entspricht etwa der Flächenmittelung auf Arbeitsauflösung im Tool).
+    Ungeglättet bevorzugt die Varianz Lagen, an denen die bikubische Interpolation das Rauschen am stärksten
+    mittelt (Halbpixel). Regressionstest, Serie mit 0,6° Drehung: Fehler 1,1 px ungeglättet, ≤ 0,21 px geglättet (Maximum im Ring bis 3 R);
+    echte CR3: innere Korona weicht dann 0,35 % (Median) vom Tool ab statt 4,5 %.
+    trunc > 0 (Option --reg-robust): abgeschnittene Quadrate statt Varianz. Hilft bei synthetischem Streulicht,
+    verschlechterte aber die echten CR3-Serien (Drehung 0,75° statt ≈ 0°); daher standardmäßig aus."""
+    H, W = refL.shape
+    cx, cy, R = ref_moon['cx'], ref_moon['cy'], ref_moon['r']
+    ys, xs = np.mgrid[2:H - 2:2, 2:W - 2:2]
+    d = np.hypot(xs - cx, ys - cy) / R
+    l = refL[ys, xs]
+    sel = (d >= 1.15) & (d <= 4) & np.isfinite(l)
+    allp = np.stack([xs[sel], ys[sel], l[sel]], 1).astype(np.float64)
+    if len(allp) < 500:
+        return None
+
+    def pick(k):
+        st = max(1, len(allp) // k)
+        return np.ascontiguousarray(allp[::st])
+
+    coarse, fine = pick(npts[0]), pick(npts[1])
+    Rm = mov_moon['r'] * 1.12
+    mcx, mcy = mov_moon['cx'], mov_moon['cy']
+    cost = lambda pts, th, tx, ty: K.reg_cost(pts, Lb, th, tx, ty, cx, cy, mcx, mcy, Rm, trunc)
+    g = (mcx - cx, mcy - cy)
+    if init is None:
+        e, th, tx, ty = K.reg_grid(coarse, Lb, np.arange(-3, 3.001, 0.25) * DEG, g[0] + np.arange(-12, 12.01, 2) * F,
+                                   g[1] + np.arange(-12, 12.01, 2) * F, cx, cy, mcx, mcy, Rm, trunc)
+        if not np.isfinite(e):
+            return None
+    else:
+        th, tx, ty = init
+    e, th, tx, ty = K.reg_grid(coarse, Lb, th + np.arange(-0.375, 0.3751, 0.0625) * DEG, tx + np.arange(-1.5, 1.51, 0.5) * F,
+                               ty + np.arange(-1.5, 1.51, 0.5) * F, cx, cy, mcx, mcy, Rm, trunc)
+    if not np.isfinite(e):
+        return None
+    be = cost(fine, th, tx, ty)
+    sth, st = 0.04 * DEG, 0.3 * F
+    while st > 0.02:
+        imp = False
+        for a, b, c in ((sth, 0, 0), (-sth, 0, 0), (0, st, 0), (0, -st, 0), (0, 0, st), (0, 0, -st)):
+            e2 = cost(fine, th + a, tx + b, ty + c)
+            if e2 < be:
+                be, th, tx, ty, imp = e2, th + a, tx + b, ty + c, True
+        if not imp:
+            sth /= 2
+            st /= 2
+    ct, sn = math.cos(th), math.sin(th)
+    u = fine[:, 0] - cx
+    v = fine[:, 1] - cy
+    qx = ct * u - sn * v + cx + tx
+    qy = sn * u + ct * v + cy + ty
+    keep = np.hypot(qx - mcx, qy - mcy) >= Rm
+    lb = bilin(Lb, qx[keep], qy[keep])
+    dl = fine[keep, 2] - lb
+    dl = dl[np.isfinite(dl)]
+    k = math.exp(float(np.median(dl)))
+    return {'th': th, 'tx': tx, 'ty': ty, 'k': k, 'e': be, 'c': (cx, cy)}
+
+
+def smooth_for_registration(rgb, sigma):
+    """Gauß-geglättete Luminanz-Logarithmen für die Serien-Registrierung (σ in Ausgabepixeln)."""
+    from scipy import ndimage
+    Y = rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    Y = ndimage.gaussian_filter(Y, sigma)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        return np.where(Y > 1e-7, np.log(np.maximum(Y, 1e-30)), np.nan).astype(np.float32)
+
+
+def sector_log(rgb, moon, cov, step):
+    H, W, _ = rgb.shape
+    ys, xs = np.mgrid[0:H:step, 0:W:step]
+    dx, dy = xs - moon['cx'], ys - moon['cy']
+    d = np.hypot(dx, dy) / moon['r']
+    sel = (d >= 1.08) & (d <= 1.8)
+    if cov is not None:
+        sel &= cov[ys, xs] > 0
+    v = rgb[ys[sel], xs[sel]]
+    Y = 0.2126 * v[:, 0] + 0.7152 * v[:, 1] + 0.0722 * v[:, 2]
+    k = (np.floor((np.arctan2(dy[sel], dx[sel]) + math.pi) / (2 * math.pi) * 24).astype(int)) % 24
+    out = np.full(24, np.nan)
+    for s in range(24):
+        y = Y[(k == s) & (Y > 0)]
+        if len(y) >= 20:
+            out[s] = np.median(np.log(y))
+    return out
+
+
+# ====================================================================== Entwicklung
+def compute_profile(hdr, moon, sun, bw, step):
+    """Radialprofil um die Sonnenmitte: Median von ln(Y) je Ring der Breite bw (Mond ausgeblendet),
+    Lücken linear gefüllt, über 5 Ringe geglättet (computeProfile im Tool)."""
+    H, W, _ = hdr.shape
+    cx, cy, R, c, sn, iq = moon_args(moon)
+    ys, xs = np.mgrid[0:H:step, 0:W:step]
+    dx, dy = xs - cx, ys - cy
+    md = np.sqrt((dx * c + dy * sn) ** 2 + ((-dx * sn + dy * c) * iq) ** 2)
+    v = hdr[ys, xs]
+    Y = 0.2126 * v[..., 0] + 0.7152 * v[..., 1] + 0.0722 * v[..., 2]
+    sel = (md >= R * 1.03) & (Y > 1e-12)
+    r = np.hypot(xs[sel] - sun[0], ys[sel] - sun[1])
+    b = (r / bw).astype(np.int64)
+    lY = np.log(Y[sel])
+    nb = int(math.ceil(math.hypot(W, H) / bw)) + 2
+    o = np.lexsort((lY, b))
+    b, lY = b[o], lY[o]
+    starts = np.searchsorted(b, np.arange(nb))
+    ends = np.searchsorted(b, np.arange(nb), 'right')
+    vals = np.full(nb, np.nan)
+    for i in range(nb):
+        cnt = ends[i] - starts[i]
+        if cnt >= 12:
+            vals[i] = lY[starts[i] + (cnt >> 1)]
+    ok = np.nonzero(np.isfinite(vals))[0]
+    if not len(ok):
+        return np.zeros(nb)
+    vals = np.interp(np.arange(nb), ok, vals[ok])
+    sm = np.convolve(vals, np.ones(5), 'same') / np.convolve(np.ones(nb), np.ones(5), 'same')
+    return sm
+
+
+def gain_lut(prof, alpha, R, bw):
+    """Radialausgleich: Verstärkung exp(α·(P(1,25 R) − P(r))), begrenzt auf ×/÷ 300 (gainLUT im Tool)."""
+    n = len(prof)
+    rn = min(n - 1, round(R * 1.25 / bw))
+    cap = math.log(300)
+    return np.exp(np.clip(alpha * (prof[rn] - prof), -cap, cap)).astype(np.float64)
+
+
+def write_tiff(path, data, desc):
+    import tifffile
+    tifffile.imwrite(path, data, photometric='rgb', description=desc, software=f'finsternis_voll.py {VERSION}', metadata=None)
+
+
+def write_preview(path, img16, maxdim=2400):
+    H, W, _ = img16.shape
+    s = max(1, int(math.ceil(max(H, W) / maxdim)))
+    h, w = H // s, W // s
+    small = img16[:h * s, :w * s].reshape(h, s, w, s, 3).mean(axis=(1, 3)) / 257
+    small = np.clip(small + 0.5, 0, 255).astype(np.uint8)
+    raw = b''.join(b'\0' + small[y].tobytes() for y in range(h))
+    def chunk(t, d):
+        return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b'')
+    open(path, 'wb').write(png)
+
+
+# ====================================================================== Hauptprogramm
+def main():
+    ap = argparse.ArgumentParser(description='Finsternis-Fusion in voller Auflösung (Parameter aus dem Browser-Tool).')
+    ap.add_argument('parameter', help='JSON aus dem Tool (oder ein exportiertes TIFF/PNG, das das JSON enthält)')
+    ap.add_argument('--ordner', required=True, help='Ordner mit den Original-RAWs (wird rekursiv durchsucht)')
+    ap.add_argument('--ausgabe', default='ergebnis', help='Ausgabeordner (Standard: ergebnis)')
+    ap.add_argument('--name', default='finsternis', help='Namensanfang der Ausgabedateien')
+    ap.add_argument('--aufloesung', choices=['voll', 'halb'], default='voll', help='voll = ganze Sensorauflösung, halb = LibRaw half_size (4× schneller)')
+    ap.add_argument('--demosaik', default='AHD', choices=['AHD', 'DCB', 'DHT', 'AAHD', 'VNG', 'PPG', 'LINEAR'], help='Demosaik-Verfahren (nur volle Auflösung)')
+    ap.add_argument('--serien', choices=['json', 'alle', 'keine'], default='json',
+                    help='json = wie im Tool gewählt, alle = alle Serien (Streulicht-Serien fliegen raus), keine = nur die bearbeitete Serie')
+    ap.add_argument('--mittelung', choices=['json', 'mittel', 'median'], default='json')
+    ap.add_argument('--mondkante', type=float, default=1.5, help='Weiche Kante der schwarzen Mondscheibe in Pixeln (Standard 1,5)')
+    ap.add_argument('--neu-ausrichten', action='store_true', help='Versätze nicht aus dem JSON übernehmen, sondern neu suchen')
+    ap.add_argument('--threads', type=int, default=os.cpu_count() or 4)
+    ap.add_argument('--cache', default=None, help='Ordner für Zwischenergebnisse der Serien (Standard: <ausgabe>/cache)')
+    ap.add_argument('--kein-linear', action='store_true', help='kein 32-Bit-Float-TIFF schreiben')
+    ap.add_argument('--reg-robust', type=float, default=0.0,
+                    help='Serien-Registrierung mit abgeschnittenen Quadraten (Grenze in ln-Einheiten, z. B. 0,3); 0 = Varianz wie im Tool')
+    ap.add_argument('--flat', nargs='+', default=None, help='Flat-Aufnahme(n), gleiche Optik und Fokussierung (RAW)')
+    ap.add_argument('--flat-dark', nargs='+', default=None, help='Darks oder Bias zu den Flats (optional)')
+    a = ap.parse_args()
+
+    import numba
+    numba.set_num_threads(max(1, min(a.threads, numba.config.NUMBA_NUM_THREADS)))
+    log(f'finsternis_voll.py {VERSION}, {numba.get_num_threads()} Threads, Kerne kompilieren (beim ersten Mal ≈ 1 min) …')
+    import kerne as K
+
+    J = read_params(a.parameter)
+    p = dict(J['parameter'])
+    q = J.get('quelle', {})
+    half = a.aufloesung == 'halb'
+    fs = float(q.get('faktorZuQuelle') or 1)
+    raw_src = bool(q.get('raw'))
+    F = fs * (2 if (raw_src and q.get('halbeGroesse') and not half) else 1)
+    if raw_src and not q.get('halbeGroesse') and half:
+        F = fs / 2
+    log(f'Tool-Version {J.get("version")}, Arbeitsauflösung {J.get("arbeitsaufloesung")}, Faktor Arbeitspixel → Ausgabepixel {F:.4f}')
+    to_full = lambda v: (v + 0.5) * F - 0.5
+    ansicht = J.get('ansicht', {})
+    ellipse = ansicht.get('abplattungErlaubt', True)
+    black = ansicht.get('schwarzeMondscheibe', True)
+    comb_mode = a.mittelung if a.mittelung != 'json' else ansicht.get('serienModus', 'mean')
+    comb_mode = {'mittel': 'mean'}.get(comb_mode, comb_mode)
+
+    # Dateien der bearbeiteten Serie und der übrigen Serien
+    bilder = J['bilder']
+    serien = J.get('serien') or []
+    cur = next((i for i, s in enumerate(serien) if s.get('bearbeitet')), None)
+    ed_names = [b['datei'] for b in bilder]
+    ed_files = find_files(a.ordner, ed_names)
+    others = []
+    if serien and a.serien != 'keine':
+        use_json = a.serien == 'json'
+        for i, s in enumerate(serien):
+            if i == cur:
+                continue
+            if use_json and not (ansicht.get('serienKombiniert') and s.get('verwendet')):
+                continue
+            if not s.get('dateien'):
+                continue
+            others.append((i, s))
+        if use_json and not ansicht.get('serienKombiniert'):
+            log('Im Tool waren die Serien nicht kombiniert: nur die bearbeitete Serie (mit --serien alle alle Serien).')
+    color = J.get('farbe') or {'weissabgleich': [1, 1, 1], 'matrix': None}
+    color = {'mul': color.get('weissabgleich') or [1, 1, 1], 'M': color.get('matrix')}
+
+    out_dir = a.ausgabe
+    os.makedirs(out_dir, exist_ok=True)
+    cache = a.cache or os.path.join(out_dir, 'cache')
+    flat = None
+    if a.flat:
+        flat = build_flat(a.flat, a.flat_dark, half, a.demosaik, a.threads)
+    else:
+        log('Ohne Flat: Vignettierung bleibt im Bild (zur Bildmitte zentriert, nicht zur Sonne); mit --flat korrigieren.')
+    prot = {'skript': VERSION, 'flat': a.flat or None, 'parameterDatei': os.path.abspath(a.parameter), 'aufloesung': a.aufloesung, 'faktor': F, 'serien': []}
+
+    # ---------------- bearbeitete Serie
+    tpl = [{'zoneA': b['zoneA'], 'zoneB': b['zoneB'], 'evc': b.get('evc', 0)} for b in bilder]
+    init_shift = None if a.neu_ausrichten else [(b['dx'] * F, b['dy'] * F) for b in bilder]
+    jm = J['mond']
+    init_moon = {'cx': to_full(jm['cx']), 'cy': to_full(jm['cy']), 'r': jm['r'] * F, 'q': 1 - (jm.get('abplattung') or 0), 'phi': jm.get('grosseAchseGrad') or 0}
+    t_over = {b['datei']: b['t'] for b in bilder if b.get('t')}
+    # Reihenfolge wie im JSON (nach Belichtung sortiert): Dateiliste in dieser Reihenfolge übergeben
+    s0 = process_series(K, ed_files, p, color, F, half, a.demosaik, a.threads, tpl=tpl, ref=J.get('referenzbild'),
+                        init_shift=init_shift, init_moon=init_moon, ellipse=ellipse, t_override=t_over,
+                        label=serien[cur]['name'] if cur is not None else 'Serie', flat=flat)
+    if [f['name'] for f in s0['frames']] != ed_names:
+        log('  Hinweis: Reihenfolge nach Belichtung weicht vom JSON ab, Zonen nach Position übernommen.')
+    for i, b in enumerate(bilder):
+        if init_shift and i < len(s0['shifts']):
+            d = math.hypot(s0['shifts'][i][0] - init_shift[i][0], s0['shifts'][i][1] - init_shift[i][1])
+            log(f'  {s0["frames"][i]["name"]}: Versatz ({s0["shifts"][i][0]:8.2f}, {s0["shifts"][i][1]:8.2f}) px, Abweichung zum Tool {d:.2f} px')
+    log('Fusion der bearbeiteten Serie …')
+    ref_out, ref_B, ref_E = merge_series(K, s0, p, want_b=bool(others))
+    moon = s0['moon']
+    H, W = s0['H'], s0['W']
+    prot['serien'].append({'name': serien[cur]['name'] if cur is not None else 'Serie', 'bearbeitet': True,
+                           'bilder': [dict(f, dx=s0['shifts'][i][0], dy=s0['shifts'][i][1], belichtungExif=s0['exif'][i], belichtungGemessen=s0['em'][i])
+                                      for i, f in enumerate(s0['frames'])], 'mond': moon})
+    del s0['al']
+
+    # ---------------- weitere Serien
+    done = []
+    if others:
+        os.makedirs(cache, exist_ok=True)
+        sig = max(1.0, F)
+        refL = smooth_for_registration(ref_out, sig)
+        for (i, s) in others:
+            name = s.get('name', f'Serie {i + 1}')
+            try:
+                files = find_files(a.ordner, s['dateien'])
+                jm2 = s.get('mond')
+                im = {'cx': to_full(jm2['cx']), 'cy': to_full(jm2['cy']), 'r': jm2['r'] * F, 'q': jm2.get('q', 1), 'phi': jm2.get('phi', 0)} if jm2 else None
+                si = process_series(K, files, p, color, F, half, a.demosaik, a.threads, tpl=tpl, init_moon=im, ellipse=ellipse, label=name, flat=flat)
+                hd, _, emax = merge_series(K, si, p, False)
+                hd *= emax / ref_E
+                del si['al']
+                log(f'{name}: an der Korona registrieren …')
+                Lb = smooth_for_registration(hd, sig)
+                ini = None
+                if s.get('drehungGrad') is not None and s.get('versatz') and not a.neu_ausrichten:
+                    ini = (s['drehungGrad'] * DEG, s['versatz'][0] * F, s['versatz'][1] * F)
+                reg = register_series(K, refL, moon, Lb, si['moon'], F, ini, trunc=a.reg_robust)
+                del Lb
+                if reg is None:
+                    log(f'  {name}: Registrierung fehlgeschlagen, wird ausgelassen')
+                    continue
+                log(f'  Drehung {reg["th"] / DEG:.4f}°, Versatz ({reg["tx"]:.2f}, {reg["ty"]:.2f}) px, Helligkeit ×{reg["k"]:.4f}')
+                rgbm = np.lib.format.open_memmap(os.path.join(cache, f'serie{i + 1}_rgb.npy'), 'w+', np.float32, (H, W, 3))
+                covm = np.lib.format.open_memmap(os.path.join(cache, f'serie{i + 1}_cov.npy'), 'w+', np.uint8, (H, W))
+                cx, cy = reg['c']
+                K.warp_series(hd, reg['th'], reg['tx'], reg['ty'], reg['k'], cx, cy, rgbm, covm)
+                del hd
+                mm = si['moon']
+                u, v = mm['cx'] - cx - reg['tx'], mm['cy'] - cy - reg['ty']
+                ct, sn = math.cos(reg['th']), math.sin(reg['th'])
+                mc = {'cx': ct * u + sn * v + cx, 'cy': -sn * u + ct * v + cy, 'r': mm['r']}
+                done.append({'i': i, 'name': name, 'rgb': rgbm, 'cov': covm, 'mc': mc, 'json': s})
+                prot['serien'].append({'name': name, 'bilder': [dict(f, dx=si['shifts'][j][0], dy=si['shifts'][j][1], belichtungGemessen=si['em'][j])
+                                                                 for j, f in enumerate(si['frames'])], 'mond': mm,
+                                       'drehungGrad': reg['th'] / DEG, 'versatz': [reg['tx'], reg['ty']], 'helligkeit': reg['k']})
+            except (RuntimeError, SystemExit) as e:
+                log(f'  {name}: {e} – wird ausgelassen')
+        # Streulicht-Prüfung
+        if done:
+            stp = max(2, int(round(F)))
+            L = [sector_log(ref_out, moon, None, stp)] + [sector_log(d['rgb'], moon, d['cov'], stp) for d in done]
+            med = np.nanmedian(np.array(L), axis=0)
+            keep = []
+            for j, d in enumerate(done):
+                dev = L[j + 1] - med
+                dev = dev[np.isfinite(dev)]
+                gl = float(np.max(dev - np.median(dev))) if len(dev) >= 8 else 0.0
+                d['glare'] = gl
+                if gl > 0.35:
+                    if a.serien == 'alle':
+                        log(f'  {d["name"]}: Streulicht am Rand (Diamantring?), wird nicht gemittelt')
+                        continue
+                    log(f'  {d["name"]}: Streulicht am Rand (Diamantring?) – im Tool gewählt, bleibt drin')
+                keep.append(d)
+            done = keep
+
+    # ---------------- Serien mitteln
+    hdr = ref_out
+    if done:
+        log(f'{len(done)} weitere Serie(n) in Zone B mitteln ({"Median" if comb_mode == "median" else "Mittelwert"}) …')
+        cx, cy, R, c, sn, iq = moon_args(moon)
+        mcx = np.array([d['mc']['cx'] for d in done])
+        mcy = np.array([d['mc']['cy'] for d in done])
+        mcr = np.array([d['mc']['r'] for d in done])
+        bh = max(64, int(2e8 // (W * 3 * 4 * (len(done) + 2))))
+        for y0 in range(0, H, bh):
+            y1 = min(H, y0 + bh)
+            ser = np.stack([d['rgb'][y0:y1] for d in done])
+            cov = np.stack([d['cov'][y0:y1] for d in done])
+            K.combine_block(hdr[y0:y1], ref_B[y0:y1], ser, cov, mcx, mcy, mcr, y0, p['d0'], p['d1'], cx, cy, R, c, sn, iq, comb_mode == 'median')
+    ref_B = None
+
+    # ---------------- Entwicklung
+    log('Entwicklung …')
+    sd = J.get('sonnenmitte') or {'dx': 0, 'dy': 0}
+    sun = (moon['cx'] + sd['dx'] * F, moon['cy'] + sd['dy'] * F)
+    bw = 1.5 * F
+    prof = compute_profile(hdr, moon, sun, bw, max(1, int(round(F / 2))))
+    gl = gain_lut(prof, p['alpha'], moon['r'], bw)
+    out16 = np.empty((H, W, 3), np.uint16)
+    cx, cy, R, c, sn, iq = moon_args(moon)
+    K.tone(hdr, 2.0 ** p['ev'], p['bp'], p['ks'], p['gam'], p['sat'], gl, 1 / bw, sun[0], sun[1], cx, cy, R, a.mondkante,
+           black, c, sn, iq, out16)
+
+    info = {'skript': f'finsternis_voll.py {VERSION}', 'aufloesung': [W, H], 'faktor': F, 'mond': {k: moon[k] for k in ('cx', 'cy', 'r', 'q', 'phi')},
+            'sonnenmitte': sun, 'serienGemittelt': [d['name'] for d in done], 'mittelung': comb_mode, 'tool': {k: J.get(k) for k in ('version', 'parameter', 'farbe')}}
+    desc = json.dumps(info, ensure_ascii=True)
+    base = os.path.join(out_dir, a.name)
+    log(f'Schreibe {base}_16bit.tif …')
+    write_tiff(base + '_16bit.tif', out16, desc)
+    write_preview(base + '_vorschau.png', out16)
+    if not a.kein_linear:
+        log(f'Schreibe {base}_linear32.tif …')
+        write_tiff(base + '_linear32.tif', hdr, desc)
+    prot['ergebnis'] = info
+    prot['laufzeitSekunden'] = round(time.time() - T0, 1)
+    with open(base + '_protokoll.json', 'w', encoding='utf-8') as f:
+        json.dump(prot, f, ensure_ascii=False, indent=1, default=lambda o: o.tolist() if hasattr(o, 'tolist') else str(o))
+    for d in done:
+        for k in ('rgb', 'cov'):
+            fn = d[k].filename
+            d[k] = None
+            try:
+                os.remove(fn)
+            except OSError:
+                pass
+    log(f'Fertig in {time.time() - T0:.0f} s.')
+
+
+if __name__ == '__main__':
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    main()

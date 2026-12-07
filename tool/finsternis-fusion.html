@@ -165,7 +165,7 @@ a.dl{color:var(--accent)}
     <details class="pn" data-k="fusion" open><summary>Fusion</summary><div class="pb">
       <div id="sl-merge"></div>
       <div class="row"><label title="Belichtungsstufen aus den Bilddaten statt nur aus EXIF"><input type="checkbox" id="meas" checked> EV aus Bilddaten messen</label></div>
-      <div class="kv"><label for="wbmode">Weißabgleich</label><select id="wbmode"><option value="ref" selected>wie Referenzbild</option><option value="day">Tageslicht</option><option value="each">pro Bild</option></select></div>
+      <div class="kv"><label for="wbmode">Weißabgleich</label><select id="wbmode"><option value="day" selected>Tageslicht</option><option value="ref">wie Referenzbild</option><option value="each">pro Bild</option></select></div>
       <p class="hint" id="wbinfo"></p>
       <p class="hint help">Zone A (innerhalb von „Übergang ab“) nutzt nur die A-Bilder der Tabelle, Zone B (außerhalb von „Übergang bis“) die B-Bilder. Abstände in Mondradien ab Mondrand. „Weißabgleich wie Referenzbild“ nimmt den Kamera-Weißabgleich des Referenzbilds für alle Bilder.</p>
     </div></details>
@@ -1367,13 +1367,13 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.8';
+const VERSION='2.9';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
   moon:{cx:0,cy:0,r:100,q:1,phi:0,ok:false,src:''},sun:{dx:0,dy:0},hdr:null,prof:null,needAuto:false,msg:'',color:null,calib:null,
   series:[],cur:0,useSeries:false,perSeries:7,combMode:'mean',srcInfo:null,
-  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0,ks:10,gam:1.0,alpha:0.7,sat:1,search:24,alignMode:'all',meas:true,wbMode:'ref',curve:'auto'}};
+  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0,ks:10,gam:1.0,alpha:0.7,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto'}};
 window.__S=S;
 
 /* ---------- Metadaten und Belichtung ---------- */
@@ -2181,7 +2181,7 @@ function toneRGB(rgb,w,h,sc,bits,opts={}){
     for(let x=0;x<w;x++){
       const o=(y*w+x)*3,dx=x-cx;
       let gain=G;
-      if(gl){const sdx=x-scx,b=Math.min(glN,(Math.sqrt(sdx*sdx+sdy*sdy)*ibw)|0);gain*=gl[b]}
+      if(gl){const sdx=x-scx,q=clamp(Math.sqrt(sdx*sdx+sdy*sdy)*ibw-0.5,0,glN),b=q|0,u=q-b;gain*=gl[b]*(1-u)+gl[Math.min(glN,b+1)]*u}
       let r=rgb[o]*gain,g=rgb[o+1]*gain,bl=rgb[o+2]*gain;
       let Y=0.2126*r+0.7152*g+0.0722*bl-bp;
       let f=0;
@@ -2680,7 +2680,7 @@ fn main(@builtin(global_invocation_id) g:vec3<u32>){
   if(g.x>=t.W||g.y>=t.H){return;}
   let o=g.y*t.W+g.x; let x=f32(g.x); let y=f32(g.y);
   var gain=t.G;
-  if(t.useGain==1u){ let b=min(t.glN,u32(length(vec2<f32>(x-t.scx,y-t.scy))*t.ibw)); gain*=gl[b]; }
+  if(t.useGain==1u){ let q=clamp(length(vec2<f32>(x-t.scx,y-t.scy))*t.ibw-0.5,0.0,f32(t.glN)); let b=u32(q); let u=q-f32(b); gain*=gl[b]*(1.0-u)+gl[min(t.glN,b+1u)]*u; }
   let c=vec3<f32>(hdr[o*3u],hdr[o*3u+1u],hdr[o*3u+2u])*gain;
   let Y=0.2126*c.r+0.7152*c.g+0.0722*c.b-t.bp;
   var f=0.0;
