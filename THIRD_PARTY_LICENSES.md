@@ -18,7 +18,8 @@ tifffile (BSD-3) und scipy (BSD-3).
 Objektivdaten: `vollaufloesung/objektive/lensfun_auszug.xml` ist ein unveränderter Auszug aus der
 Lensfun-Datenbank (Einträge für Canon EF 70-300mm f/4-5.6L IS USM), Lizenz **CC BY-SA 3.0**,
 Urheber: Lensfun-Projekt und Beitragende, <https://github.com/lensfun/lensfun> (`data/db/slr-canon.xml`).
-Die Formeln in `vollaufloesung/objektiv.py` sind nach der Lensfun-Dokumentation (modifier.cpp) und dem
+Dieselben Werte stehen als Tabelle `LENSFUN` in `tool/src/app.js` (umgerechnet, sonst unverändert; gleiche Lizenz).
+Die Formeln in `vollaufloesung/objektiv.py` und `tool/src/app.js` sind nach der Lensfun-Dokumentation (modifier.cpp) und dem
 Adobe Camera Model (wie in RawTherapee `rtengine/lcp.cc` umgesetzt) selbst geschrieben, kein Code übernommen.
 Adobe-LCP-Profile werden nur gelesen, wenn sie lokal installiert sind (Lightroom/Camera Raw), und nicht mitgeliefert.
 

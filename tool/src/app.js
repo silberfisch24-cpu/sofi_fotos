@@ -4,13 +4,13 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.9.1';
+const VERSION='2.10';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
   moon:{cx:0,cy:0,r:100,q:1,phi:0,ok:false,src:''},sun:{dx:0,dy:0},hdr:null,prof:null,needAuto:false,msg:'',color:null,calib:null,
   series:[],cur:0,useSeries:false,perSeries:7,combMode:'mean',srcInfo:null,
-  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0,ks:10,gam:1.0,alpha:0.7,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto'}};
+  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0,ks:10,gam:1.0,alpha:0.7,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true}};
 window.__S=S;
 
 /* ---------- Metadaten und Belichtung ---------- */
@@ -107,7 +107,8 @@ async function decodeRaw(file,call){
   const M=cd.rgb_cam?cd.rgb_cam.slice(0,3).map(r=>[r[0],r[1],r[2]]):null;
   return {w:img.width,h:img.height,data:img.data,ch:3,clipAt:CLIP,raw:true,
     color:{cam:normMul(cd.cam_mul),pre:normMul(cd.pre_mul),M:validM(M)?M:null},
-    meta:{t:meta.shutter>0?meta.shutter:NaN,iso:meta.iso_speed,ap:meta.aperture,ts:meta.timestamp>0?meta.timestamp:0,model:meta.camera_model||''}};
+    meta:{t:meta.shutter>0?meta.shutter:NaN,iso:meta.iso_speed,ap:meta.aperture,ts:meta.timestamp>0?meta.timestamp:0,model:meta.camera_model||'',
+      lens:(meta.lens&&(meta.lens.Lens||(meta.lens.makernotes&&meta.lens.makernotes.Lens)))||'',focal:meta.focal_len||0,filters:meta.filters>>>0,flip:meta.flip|0}};
 }
 function lutFor(kind,n){const f=curveFn(kind),l=new Float32Array(n);for(let i=0;i<n;i++)l[i]=f(i/(n-1));return l}
 async function decodeImage(file){
@@ -202,6 +203,258 @@ function applyColor(frames,col){
     f.rgb=out;f.dirty=true;
   }
 }
+/* ================= Objektivprofil und Farbversatz (ab v2.10) =================
+   Dieselben Modelle wie vollaufloesung/objektiv.py, dort mit Quellen beschrieben. Alle Profil-Längen hier in
+   Pixeln der vollen Sensorauflösung (Ausgabeausrichtung), xn = (x − x0)/fx, r² = xn² + yn²:
+   - Vignettierung: beobachtet = ideal · V(r), V = 1 + k1·r² + k2·r⁴ + k3·r⁶ → Kamera-RGB / V.
+   - Farbquerfehler: Rot bzw. Blau an der Stelle T stammt aus T' = x0 + (T − x0)·s(r), s = a0 + a1·r + a2·r² + a3·r⁴ + a4·r⁶.
+   - Halbe Größe (LibRaw half_size): Ein Halbpixel ist ein 2×2-Bayer-Block. Grün (Mittel beider G) liegt in der Blockmitte,
+     Rot und Blau aber auf ihrer Photosite, ±0,5 Sensorpixel daneben. Das wird hier mitkorrigiert (Blockmitte).
+   - Farbversatz am Mondrand (atmosphärische Dispersion): je Kanal den Mondrand messen; was nach Abzug von Querfarbfehler und
+     Photosite-Lage übrig bleibt, ist eine Verschiebung d von Rot bzw. Blau gegen Grün.
+   Alles wirkt auf f.cam (linearer Kamera-RGB, vor Weißabgleich) in der Arbeitsauflösung. Rot/Blau werden dabei nur EINMAL
+   neu abgetastet (Querfarbfehler + Blockmitte + d zusammen). Das Skript macht dasselbe vor dem Demosaicing auf den
+   Bayer-Ebenen, dort sind die Werte genauer; das Tool braucht sie vor allem für die Vorschau und die Mondsuche. */
+/* Auszug aus der Lensfun-Datenbank (CC BY-SA 3.0, Lensfun-Projekt, siehe THIRD_PARTY_LICENSES.md), aus
+   vollaufloesung/objektive/lensfun_auszug.xml: m Modellnamen, c Cropfaktor der Kalibrierung, a Seitenverhältnis,
+   v Vignettierung „pa“ [Brennweite, Blende, k1, k2, k3] (größte Entfernung), t TCA „poly3“ [Brennweite, vr, cr, br, vb, cb, bb]. */
+const LENSFUN=[{"m":["Canon EF 70-300mm f/4-5.6L IS USM"],"c":1.605,"a":1.5,"v":[],"t":[[70.0,1.0003652,0.0,-1.98e-05,0.9999893,0.0,1.98e-05],[100.0,1.0003224,0.0,-3.98e-05,0.9999341,0.0,3.67e-05],[135.0,1.0002305,0.0,-3.3e-05,0.9998913,0.0,2.49e-05],[200.0,1.0000548,0.0,-2.94e-05,0.9998503,0.0,2.33e-05],[300.0,0.9998321,0.0,-2.32e-05,0.999892,0.0,-1.09e-05]]},{"m":["Canon EF 70-300mm f/4-5.6L IS USM"],"c":1.0,"a":1.5,"v":[[70.0,4.0,-0.558,-0.0998,0.1127],[70.0,4.5,-0.3398,-0.2963,0.1602],[70.0,5.0,-0.1781,-0.3772,0.1499],[70.0,5.6,-0.2161,0.0326,-0.114],[70.0,6.3,-0.2615,0.1579,-0.1124],[70.0,7.1,-0.2498,0.0902,-0.0242],[70.0,8.0,-0.2378,0.0459,0.0172],[70.0,9.0,-0.2419,0.0527,0.0135],[70.0,10.0,-0.2376,0.0462,0.0168],[70.0,11.0,-0.2438,0.0594,0.0088],[70.0,13.0,-0.2489,0.0717,0.0015],[70.0,14.0,-0.2492,0.0704,0.0025],[70.0,16.0,-0.2517,0.08,-0.0046],[70.0,18.0,-0.252,0.0815,-0.006],[70.0,20.0,-0.2526,0.0828,-0.0063],[70.0,22.0,-0.2591,0.0958,-0.0137],[70.0,25.0,-0.2605,0.0999,-0.0164],[70.0,29.0,-0.2623,0.1014,-0.0158],[70.0,32.0,-0.2642,0.1068,-0.0198],[81.0,4.0,-0.7181,0.1841,-0.026],[81.0,4.5,-0.5571,-0.0624,0.0885],[81.0,5.0,-0.3266,-0.3706,0.2221],[81.0,5.6,-0.1705,-0.2611,0.0768],[81.0,6.3,-0.2277,-0.0019,-0.0549],[81.0,7.1,-0.2449,0.0577,-0.0494],[81.0,8.0,-0.2278,-0.0233,0.0475],[81.0,9.0,-0.2187,-0.0464,0.065],[81.0,32.0,-0.2622,0.0178,0.0418],[100.0,4.0,-0.7772,0.3343,-0.0928],[100.0,4.5,-0.5079,-0.1323,0.1448],[100.0,5.0,-0.3019,-0.3678,0.2369],[100.0,5.6,-0.157,-0.3499,0.1804],[100.0,6.3,-0.2086,-0.0713,0.0011],[100.0,7.1,-0.2738,0.149,-0.1211],[100.0,8.0,-0.2773,0.1191,-0.0476],[100.0,9.0,-0.2603,0.0484,0.0186],[100.0,10.0,-0.2589,0.048,0.0178],[100.0,11.0,-0.2634,0.056,0.013],[100.0,13.0,-0.2708,0.0691,0.008],[100.0,14.0,-0.2662,0.06,0.0133],[100.0,16.0,-0.2717,0.0697,0.0093],[100.0,32.0,-0.2842,0.085,0.0072],[112.0,4.5,-0.7241,0.1831,0.0097],[112.0,5.0,-0.3295,-0.392,0.2739],[112.0,5.6,-0.1422,-0.5599,0.3353],[112.0,6.3,-0.1636,-0.2394,0.0895],[112.0,7.1,-0.2174,-0.0168,-0.054],[112.0,8.0,-0.271,0.1458,-0.1106],[112.0,9.0,-0.2562,0.0632,-0.0098],[112.0,10.0,-0.2388,0.0133,0.0313],[112.0,11.0,-0.2363,0.0114,0.0316],[112.0,13.0,-0.2509,0.049,0.0078],[112.0,14.0,-0.2469,0.0413,0.0117],[112.0,16.0,-0.256,0.0667,-0.0064],[116.0,32.0,-0.2828,0.122,-0.0369],[124.0,36.0,-0.2832,0.1093,-0.0103],[128.0,11.0,-0.2704,0.0919,-0.0034],[128.0,13.0,-0.2697,0.0893,-0.0024],[128.0,14.0,-0.2725,0.093,-0.0033],[128.0,16.0,-0.2772,0.1,-0.0051],[135.0,4.5,-0.6297,0.0283,0.0736],[135.0,5.0,-0.3968,-0.3249,0.2356],[135.0,5.6,-0.1476,-0.5395,0.3019],[135.0,6.3,-0.1245,-0.3862,0.1831],[135.0,7.1,-0.187,-0.0997,-0.0126],[135.0,8.0,-0.2824,0.2183,-0.1902],[135.0,9.0,-0.2917,0.2002,-0.1155],[135.0,10.0,-0.2729,0.1228,-0.0398],[160.0,5.0,-0.4051,-0.5051,0.3449],[160.0,5.6,-0.1236,-0.7039,0.3494],[160.0,6.3,-0.1427,-0.2875,0.0572],[160.0,7.1,-0.1884,-0.1005,-0.0394],[160.0,8.0,-0.2482,0.0997,-0.1242],[160.0,40.0,-0.3269,0.1865,-0.0496],[182.0,40.0,-0.2988,0.1522,-0.0489],[188.0,11.0,-0.2707,0.0944,-0.0149],[188.0,13.0,-0.2706,0.0943,-0.0144],[188.0,14.0,-0.2741,0.0962,-0.0131],[188.0,16.0,-0.2779,0.1055,-0.019],[200.0,5.0,-0.2152,-1.0645,0.693],[200.0,5.6,0.001,-1.1114,0.5906],[200.0,6.3,-0.0949,-0.446,0.0946],[200.0,7.1,-0.2151,0.0283,-0.1992],[200.0,8.0,-0.3066,0.3116,-0.3056],[200.0,9.0,-0.305,0.2448,-0.1675],[200.0,10.0,-0.2842,0.1507,-0.0701],[236.0,5.6,-0.2732,-0.9665,0.6682],[236.0,6.3,0.0011,-1.014,0.5286],[236.0,7.1,-0.0716,-0.4892,0.1356],[236.0,8.0,-0.2674,0.2467,-0.2992],[236.0,9.0,-0.2898,0.2505,-0.1963],[236.0,45.0,-0.3839,0.3245,-0.1407],[260.0,5.6,-0.4252,-0.5946,0.4567],[277.0,32.0,-0.2833,0.1303,-0.0356],[277.0,45.0,-0.2894,0.1608,-0.0603],[300.0,5.6,-0.571,-0.1995,0.2138],[300.0,6.3,-0.2521,-0.5731,0.3459],[300.0,7.1,-0.1493,-0.479,0.2215],[300.0,8.0,-0.191,-0.1128,-0.0227],[300.0,9.0,-0.2654,0.159,-0.1405],[300.0,10.0,-0.2769,0.1569,-0.0843],[300.0,11.0,-0.2535,0.0619,0.0069],[300.0,13.0,-0.2594,0.0764,-0.0028],[300.0,14.0,-0.2561,0.0674,0.0026],[300.0,16.0,-0.2665,0.0907,-0.0122],[300.0,18.0,-0.2694,0.1055,-0.0233],[300.0,20.0,-0.2689,0.1025,-0.0202],[300.0,22.0,-0.2751,0.1188,-0.0303],[300.0,25.0,-0.2762,0.1196,-0.0299],[300.0,29.0,-0.275,0.1153,-0.0263],[300.0,32.0,-0.2832,0.1403,-0.0443],[300.0,45.0,-0.3393,0.2337,-0.0925]],"t":[]}];
+const DIAG_KB=Math.hypot(36,24);
+const normName=s=>(s||'').toLowerCase().replace(/canon/g,'').replace(/mm/g,'').replace(/[^0-9a-z./-]/g,'');
+const sameLens=(a,b)=>{a=normName(a);b=normName(b);return !!a&&!!b&&(a===b||a.endsWith(b)||b.endsWith(a))};
+/* EXIF aus CR3 (Boxen CMT1/CMT2) oder TIFF-basierten RAWs: Objektiv, Brennweite, Blende, Pixelabstand (FocalPlaneXResolution) */
+async function readExif(file){
+  const d=new Uint8Array(await file.slice(0,4<<20).arrayBuffer()),tags={};
+  const tiff=base=>{
+    const le=d[base]===0x49,u16=p=>le?d[p]|d[p+1]<<8:d[p]<<8|d[p+1],u32=p=>(le?(d[p]|d[p+1]<<8|d[p+2]<<16|d[p+3]<<24):(d[p]<<24|d[p+1]<<16|d[p+2]<<8|d[p+3]))>>>0;
+    const ifd=off=>{const n=u16(base+off),o={};for(let k=0;k<n;k++){const p=base+off+2+12*k;o[u16(p)]={typ:u16(p+2),cnt:u32(p+4),p:p+8}}return o};
+    const val=e=>{const sz={1:1,2:1,3:2,4:4,5:8,10:8}[e.typ]||1,q=sz*e.cnt<=4?e.p:base+u32(e.p);
+      if(e.typ===2){let s='';for(let i=0;i<e.cnt&&d[q+i];i++)s+=String.fromCharCode(d[q+i]);return s.trim()}
+      if(e.typ===3)return u16(q);if(e.typ===4)return u32(q);
+      if(e.typ===5||e.typ===10){let a=u32(q),b=u32(q+4);if(e.typ===10){a|=0;b|=0}return b?a/b:0}
+      return null};
+    const i0=ifd(u32(base+4));for(const t in i0)tags[t]=val(i0[t]);
+    if(tags[0x8769]){const ex=ifd(tags[0x8769]);for(const t in ex)tags[t]=val(ex[t])}
+  };
+  const str=(i,s)=>[...s].every((c,k)=>d[i+k]===c.charCodeAt(0));
+  try{
+    if(str(4,'ftyp')){for(const box of ['CMT1','CMT2'])for(let i=8;i<d.length-8;i++)if(str(i,box)){if(d[i+4]===0x49||d[i+4]===0x4d)tiff(i+4);break}}
+    else if(d[0]===d[1]&&(d[0]===0x49||d[0]===0x4d))tiff(0);
+  }catch(e){}
+  const rx=tags[0xA20E],unit=tags[0xA210]||2;
+  return {lens:tags[0xA434]||'',focal:tags[0x920A]||0,N:tags[0x829D]||0,pix:rx>0?({2:25.4,3:10,4:1}[unit]||25.4)/rx:0};
+}
+/* Adobe-LCP lesen (Varianten mit Attributen oder Kindelementen, wie vollaufloesung/objektiv.py lade_lcp) */
+function parseLCP(text){
+  const CAM='http://ns.adobe.com/photoshop/1.0/camera-profile',RDF='http://www.w3.org/1999/02/22-rdf-syntax-ns#';
+  const doc=new DOMParser().parseFromString(text,'application/xml');
+  if(doc.getElementsByTagName('parsererror').length)throw new Error('LCP-Datei nicht lesbar (kein gültiges XML).');
+  const kid=(el,ns,n)=>{for(const c of el.children)if(c.namespaceURI===ns&&c.localName===n)return c;return null};
+  const desc=el=>el&&(kid(el,RDF,'Description')||el);
+  const feld=(el,n,def)=>{if(!el)return def;let v=el.getAttributeNS(CAM,n);if(v==null){const c=kid(el,CAM,n);v=c?c.textContent:null}return v==null?def:v};
+  const num=(el,n,def)=>{const v=feld(el,n,null);return v==null?def:parseFloat(v)};
+  const persp=(m,b={})=>({x0n:num(m,'ImageXCenter',b.x0n??0.5),y0n:num(m,'ImageYCenter',b.y0n??0.5),fxn:num(m,'FocalLengthX',b.fxn??-1),fyn:num(m,'FocalLengthY',num(m,'FocalLengthX',b.fyn??-1))});
+  const ents=[];let info=null;
+  for(const li of doc.getElementsByTagNameNS(RDF,'li')){
+    const e=desc(li);if(feld(e,'FocalLength',null)==null)continue;
+    const pm=desc(kid(e,CAM,'PerspectiveModel'));if(!pm)continue;
+    const P=persp(pm),ent={focal:num(e,'FocalLength',0),av:num(e,'ApertureValue',NaN),dist:num(e,'FocusDistance',NaN),vign:null,rg:null,bg:null};
+    const vm=desc(kid(pm,CAM,'VignetteModel'));
+    if(vm){ent.vign=[1,2,3].map(i=>num(vm,'VignetteModelParam'+i,0));ent.vp=persp(vm,P)}
+    for(const [k,t] of [['rg','ChromaticRedGreenModel'],['bg','ChromaticBlueGreenModel']]){const cm=desc(kid(pm,CAM,t));
+      if(cm)ent[k]={scale:num(cm,'ScaleFactor',1),k:[1,2,3].map(i=>num(cm,'RadialDistortParam'+i,0)),p:persp(cm,P)}}
+    if(!info)info={lens:feld(e,'LensPrettyName',null)||feld(e,'Lens',''),crop:num(e,'SensorFormatFactor',NaN)};
+    ents.push(ent);
+  }
+  if(!ents.length)throw new Error('LCP-Datei enthält keine Profileinträge.');
+  return {info,ents};
+}
+/* lineare Interpolation zwischen Profileinträgen: erst in der Blende (Av), dann in der Brennweite; außerhalb Randwert */
+function bracket(vals,v){vals=[...new Set(vals)].sort((a,b)=>a-b);if(v<=vals[0])return [vals[0],vals[0],0];const L=vals[vals.length-1];if(v>=L)return [L,L,0];
+  for(let i=0;i<vals.length-1;i++){const a=vals[i],b=vals[i+1];if(a<=v&&v<=b)return [a,b,b>a?(v-a)/(b-a):0]}return [L,L,0]}
+function interpProfile(items,focal,av){
+  const lerp=(a,b,t)=>a.map((x,i)=>x+(b[i]-x)*t);
+  const [f0,f1,tf]=bracket(items.map(i=>i[0]),focal);
+  const at=f=>{const sel=items.filter(i=>i[0]===f);if(av==null||sel[0][1]==null)return sel[0][2];
+    const [a0,a1,ta]=bracket(sel.map(i=>i[1]),av);return lerp(sel.find(i=>i[1]===a0)[2],sel.find(i=>i[1]===a1)[2],ta)};
+  return lerp(at(f0),at(f1),tf);
+}
+/* Profil für ein Bild W×H (volle Sensorpixel, Ausgabeausrichtung), pix = Pixelabstand in mm.
+   Rückgabe {quelle, vign{k,fx,fy,x0,y0}|null, tca{rot,blau,fx,fy,x0,y0}|null, hinweis[]} oder null. */
+function lensProfile(ex,W,H,lcp){
+  const focal=ex.focal,N=ex.N,pix=ex.pix;if(!(focal>0&&N>0&&pix>0))return null;
+  const av=2*Math.log2(N),cx=(W-1)/2,cy=(H-1)/2,out={quelle:null,objektiv:ex.lens,brennweite:focal,blende:N,vign:null,tca:null,hinweis:[]};
+  if(lcp&&(!lcp.info.lens||!ex.lens||sameLens(lcp.info.lens,ex.lens))){
+    const ck=lcp.info.crop,ourLong=Math.max(W,H)*pix,longK=ck>0?DIAG_KB/ck*3/Math.hypot(3,2):ourLong;
+    if(ck>0&&Math.abs(longK/ourLong-1)>0.02)out.hinweis.push(`LCP für Cropfaktor ${ck}, auf diesen Sensor umgerechnet`);
+    /* Adobe-Modell wie RawTherapee lcp.cc: Brennweite in Einheiten von max(B,H), optische Mitte auf Breite bzw. Höhe */
+    const s=longK/pix,sw=s*W/Math.max(W,H),sh=s*H/Math.max(W,H);
+    const geo=P=>{const fxn=P.fxn>0?P.fxn:focal/longK,fyn=P.fyn>0?P.fyn:fxn;return [fxn*s,fyn*s,cx+(P.x0n-0.5)*sw,cy+(P.y0n-0.5)*sh]};
+    const dist=e=>isNaN(e.dist)?1e9:e.dist;
+    const vs=lcp.ents.filter(e=>e.vign&&!isNaN(e.av)),best=new Map();
+    for(const e of vs){const k=e.focal+'|'+e.av;if(!best.has(k)||dist(e)>dist(best.get(k)))best.set(k,e)}
+    if(best.size){const w=interpProfile([...best.values()].map(e=>[e.focal,e.av,[...e.vign,...geo(e.vp)]]),focal,av);
+      out.vign={k:w.slice(0,3),fx:w[3],fy:w[4],x0:w[5],y0:w[6]}}
+    const bc=new Map();
+    for(const e of lcp.ents.filter(e=>e.rg&&e.bg)){const key=[dist(e),-Math.abs((isNaN(e.av)?6:e.av)-av)],o=bc.get(e.focal);
+      if(!o||key[0]>o.key[0]||(key[0]===o.key[0]&&key[1]>o.key[1]))bc.set(e.focal,{key,e})}
+    if(bc.size){const w=interpProfile([...bc.values()].map(({e})=>{const r=e.rg,b=e.bg;
+        return [e.focal,null,[r.scale,0,r.scale*r.k[0],r.scale*r.k[1],r.scale*r.k[2],b.scale,0,b.scale*b.k[0],b.scale*b.k[1],b.scale*b.k[2],...geo(r.p)]]}),focal,null);
+      out.tca={rot:w.slice(0,5),blau:w.slice(5,10),fx:w[10],fy:w[11],x0:w[12],y0:w[13]}}
+    if(out.vign||out.tca){out.quelle='Adobe LCP: '+lcp.name;return out}
+  }
+  const cal=LENSFUN.filter(l=>l.m.some(m=>sameLens(m,ex.lens)));
+  for(const l of cal){
+    if(l.v.length&&!out.vign){const best=new Map();for(const e of l.v)best.set(e[0]+'|'+e[1],e);
+      const w=interpProfile([...best.values()].map(e=>[e[0],2*Math.log2(e[1]),e.slice(2)]),focal,av),rn=DIAG_KB/l.c/2/pix;
+      out.vign={k:w,fx:rn,fy:rn,x0:cx,y0:cy}}
+    if(l.t.length&&!out.tca){const w=interpProfile(l.t.map(e=>[e[0],null,e.slice(1)]),focal,null),rn=DIAG_KB/l.c/Math.hypot(l.a,1)/2/pix;
+      out.tca={rot:[w[0],w[1],w[2],0,0],blau:[w[3],w[4],w[5],0,0],fx:rn,fy:rn,x0:cx,y0:cy}}
+  }
+  if(out.vign||out.tca){out.quelle='Lensfun (Auszug im Tool)';return out}
+  return null;
+}
+const tcaScale=(c,r)=>{const r2=r*r;return c[0]+c[1]*r+c[2]*r2+c[3]*r2*r2+c[4]*r2*r2*r2};
+/* Bayer-Farbe der Photosite (Zeile, Spalte) aus LibRaw filters, Lage von Rot/Blau zur Blockmitte in Ausgabeausrichtung */
+function bayerOffsets(filters,flip){
+  if(!filters||filters===1||filters===9)return null;   /* 1: Leaf, 9: X-Trans → kein 2×2-Muster */
+  const fc=(r,c)=>(filters>>>((((r<<1)&14)|(c&1))<<1))&3,pos={};
+  for(let r=0;r<2;r++)for(let c=0;c<2;c++)pos[fc(r,c)]=[c-0.5,r-0.5];
+  if(!pos[0]||!pos[2])return null;
+  const rot=([x,y])=>flip===3?[-x,-y]:flip===6?[-y,x]:flip===5?[y,-x]:[x,y];
+  return {R:rot(pos[0]),B:rot(pos[2])};
+}
+/* Einmal je geladener Serie: Profil und Photosite-Lage bestimmen (aus dem ersten RAW) */
+async function lensSetup(src,file){
+  const m=src.meta,ex=await readExif(file);
+  if(!ex.lens)ex.lens=m.lens||'';if(!(ex.focal>0))ex.focal=m.focal||0;if(!(ex.N>0))ex.N=m.ap||0;
+  const Wf=2*src.w,Hf=2*src.h;
+  if(!(ex.pix>0)){const crop={'EOS 90D':1.613,'EOS 80D':1.613,'EOS 7D Mark II':1.613,'EOS R7':1.613}[m.model]||1.6;
+    ex.pix=DIAG_KB/crop/Math.hypot(Wf,Hf);ex.pixGeschaetzt=true}
+  const prof=lensProfile(ex,Wf,Hf,S.lcp);
+  return {ex,prof,Wf,Hf,srcW:src.w,srcH:src.h,ofs:bayerOffsets(m.filters,m.flip),flip:m.flip||0};
+}
+/* Vignettierung: Kamera-RGB jeder Arbeitspixel-Mitte durch V teilen (V ändert sich innerhalb eines Pixels nicht merklich) */
+function lensVignette(cam,L){
+  const v=L.prof&&L.prof.vign;if(!v)return;
+  const W=S.W,H=S.H,Fx=2*L.srcW/W,Fy=2*L.srcH/H,[k1,k2,k3]=v.k;
+  for(let y=0;y<H;y++){const yn=((y+0.5)*Fy-0.5-v.y0)/v.fy,yy=yn*yn;
+    for(let x=0;x<W;x++){const xn=((x+0.5)*Fx-0.5-v.x0)/v.fx,r2=xn*xn+yy,iv=1/(1+r2*(k1+r2*(k2+r2*k3))),o=(y*W+x)*3;
+      cam[o]*=iv;cam[o+1]*=iv;cam[o+2]*=iv}}
+}
+/* Wo der Kanal (0 Rot, 2 Blau) für die Zielpixel-Mitte T (volle Sensorpixel) gelesen wird, in Arbeitspixeln.
+   Ein Arbeitspixel u enthält den Kanal an der Sensorstelle (u+0.5)·F − 0.5 + o (o = Photosite-Lage zur Blockmitte). */
+function chromaSource(L,c,d,useTca,useOfs){
+  const t=useTca&&L.prof&&L.prof.tca,cs=t?(c===0?t.rot:t.blau):null,o=useOfs&&L.ofs?(c===0?L.ofs.R:L.ofs.B):[0,0];
+  const Fx=2*L.srcW/S.W,Fy=2*L.srcH/S.H,dx=d?d[0]:0,dy=d?d[1]:0;
+  return (x,y)=>{
+    const Tx=(x+0.5)*Fx-0.5,Ty=(y+0.5)*Fy-0.5;let Sx=Tx,Sy=Ty;
+    if(cs){const xn=(Tx-t.x0)/t.fx,yn=(Ty-t.y0)/t.fy,s=tcaScale(cs,Math.hypot(xn,yn));Sx=t.x0+(Tx-t.x0)*s;Sy=t.y0+(Ty-t.y0)*s}
+    return [(Sx+dx-o[0]+0.5)/Fx-0.5,(Sy+dy-o[1]+0.5)/Fy-0.5];
+  };
+}
+/* Rot und Blau eines Bildes neu abtasten (Catmull-Rom, auf die 2×2-Nachbarn begrenzt wie warpFrame) */
+function chromaWarp(cam,L,disp,useTca){
+  const W=S.W,H=S.H,tmp=new Float32Array(W*H);
+  for(const c of [0,2]){
+    const src=chromaSource(L,c,disp&&disp.angewandt?(c===0?disp.Rv:disp.Bv):null,useTca,true);
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+      const [u,v]=src(x,y),ix=Math.floor(u),iy=Math.floor(v);
+      const cx=clamp(ix,0,W-2),cy=clamp(iy,0,H-2),fx=clamp(u-cx,0,1),fy=clamp(v-cy,0,1),i00=cy*W+cx;
+      const a=cam[i00*3+c],b=cam[(i00+1)*3+c],e=cam[(i00+W)*3+c],g=cam[(i00+W+1)*3+c];
+      let val;
+      if(cx>=1&&cy>=1&&cx<W-2&&cy<H-2){const wx=crw(fx),wy=crw(fy);val=0;
+        for(let j=0;j<4;j++){const rb=(i00+(j-1)*W-1)*3+c;val+=wy[j]*(wx[0]*cam[rb]+wx[1]*cam[rb+3]+wx[2]*cam[rb+6]+wx[3]*cam[rb+9])}
+        const lo=Math.min(a,b,e,g),hi=Math.max(a,b,e,g);val=val<lo?lo:val>hi?hi:val}
+      else val=(a*(1-fx)+b*fx)*(1-fy)+(e*(1-fx)+g*fx)*fy;
+      tmp[y*W+x]=val;
+    }
+    for(let p=0;p<W*H;p++)cam[p*3+c]=tmp[p];
+  }
+}
+/* Farbversatz am Mondrand, Port von vollaufloesung/finsternis_voll.py messe_dispersion: Rand je Rohkanal auf radialen
+   Strahlen (steilster Anstieg, 0,25-px-Schritte, Parabel-Feinlage), je Kanal robuster Kreisfit. Gemessen auf f.cam
+   (Bildkoordinaten = ausgerichtete Koordinaten + Versatz des Bildes), Ergebnis in Arbeitspixeln: Mitte Rot/Blau − Mitte Grün. */
+function measureChannelLimbs(f,moon){
+  const W=S.W,H=S.H,cam=f.cam,hi=S.p.hi,cx=moon.cx+f.dx,cy=moon.cy+f.dy,R=moon.r,q=moon.q||1,ph=(moon.phi||0)*Math.PI/180;
+  const smp=(x,y,c)=>{const x0=Math.floor(x),y0=Math.floor(y);if(x0<0||y0<0||x0>=W-1||y0>=H-1)return NaN;const fx=x-x0,fy=y-y0,o=y0*W+x0;
+    if(c===3)return Math.max(f.clip[o],f.clip[o+1],f.clip[o+W],f.clip[o+W+1]);
+    if(c===4)return Math.max(f.mx[o],f.mx[o+1],f.mx[o+W],f.mx[o+W+1])/65535;
+    return (cam[o*3+c]*(1-fx)+cam[o*3+3+c]*fx)*(1-fy)+(cam[(o+W)*3+c]*(1-fx)+cam[(o+W)*3+3+c]*fx)*fy};
+  const span=Math.max(6,0.04*R),st=0.25,K=Math.round(2*span/st),N=Math.round(clamp(2*Math.PI*R/1.2,90,3600));
+  const prof=[new Float64Array(K+1),new Float64Array(K+1),new Float64Array(K+1)],sm=new Float64Array(K+1),pts=[[],[],[]];
+  for(let a=0;a<N;a++){
+    const t=a/N*2*Math.PI,ct=Math.cos(t),s=Math.sin(t),ca=Math.cos(t-ph),sa=Math.sin(t-ph),rth=R*q/Math.sqrt((q*ca)**2+sa*sa);
+    let ok=true;
+    for(let j=0;j<=K&&ok;j++){const r=rth-span+j*st,x=cx+r*ct,y=cy+r*s;
+      if(!(smp(x,y,3)===0)||!(smp(x,y,4)<hi*0.98)){ok=false;break}
+      for(let c=0;c<3;c++){const v=smp(x,y,c);if(!isFinite(v)){ok=false;break}prof[c][j]=v}}
+    if(!ok)continue;
+    const rad=[];
+    for(let c=0;c<3;c++){
+      const p=prof[c];
+      for(let j=0;j<=K;j++){let u=0,n=0;for(let k=-2;k<=2;k++){const jj=j+k;if(jj>=0&&jj<=K){u+=p[jj]*(3-Math.abs(k));n+=3-Math.abs(k)}}sm[j]=u/n}
+      let bj=-1,bd=0;for(let j=2;j<K-1;j++){const dd=sm[j+1]-sm[j-1];if(dd>bd){bd=dd;bj=j}}
+      if(bj<3||bj>K-3||!(sm[K-1]>3*Math.max(sm[1],1e-6)))break;
+      const dm=sm[bj]-sm[bj-2],dp=sm[bj+2]-sm[bj],den=dm-2*bd+dp,off=Math.abs(den)>1e-12?clamp(0.5*(dm-dp)/den,-0.5,0.5):0;
+      rad.push(rth-span+(bj+off)*st);
+    }
+    if(rad.length===3&&Math.abs(rad[0]-rad[1])<5&&Math.abs(rad[2]-rad[1])<5)for(let c=0;c<3;c++)pts[c].push(cx+rad[c]*ct,cy+rad[c]*s);
+  }
+  const n=pts[1].length/2;if(n<Math.max(24,0.25*N))return null;
+  const fits=pts.map(p=>fitCircleRobust(Float64Array.from(p)));if(!fits.every(Boolean))return null;
+  const g=fits[1],se=fi=>fi.rms*Math.sqrt(2/Math.max(fi.n||n,1));
+  return {dR:[fits[0].cx-g.cx,fits[0].cy-g.cy],dB:[fits[2].cx-g.cx,fits[2].cy-g.cy],sR:Math.hypot(se(fits[0]),se(g)),sB:Math.hypot(se(fits[2]),se(g)),n,N,gx:g.cx,gy:g.cy};
+}
+/* Farbversatz messen (kürzestes Bild mit sauberem Rand zuerst). Gemessen wird auf einer Kopie, in der Querfarbfehler und
+   Photosite-Lage schon korrigiert sind: Dann haben alle drei Kanäle dieselbe Lage zum Pixelraster, und der kleine
+   Raster-Fehler der Randsuche (Subpixel-Lage, „pixel locking“) hebt sich zwischen den Kanälen auf. Den Modell-Versatz
+   stattdessen rechnerisch abzuziehen ergab an den Testserien bis 0,3 px Fehler in Blau. Rest = Dispersion d, in vollen Sensorpixeln. */
+function measureDispersion(L){
+  const ex=exps(),order=S.frames.map((_,i)=>i).sort((a,b)=>ex[a]-ex[b]);
+  for(const i of order){
+    const f=S.frames[i],cam=new Float32Array(f.cam);chromaWarp(cam,L,null,S.p.objKorr);
+    const m=measureChannelLimbs({cam,clip:f.clip,mx:f.mx,dx:f.dx,dy:f.dy},S.moon);if(!m)continue;
+    const Fx=2*L.srcW/S.W,Fy=2*L.srcH/S.H,res={bild:f.name,n:m.n,N:m.N};
+    for(const [k,dk,sk] of [['R','dR','sR'],['B','dB','sB']]){res[k]=[Fx*m[dk][0],Fy*m[dk][1]];res[sk]=m[sk]*Math.max(Fx,Fy)}
+    const big=Math.max(Math.hypot(...res.R),Math.hypot(...res.B));
+    res.angewandt=big>Math.max(0.1,3*Math.max(res.sR,res.sB));
+    res.Rv=res.R;res.Bv=res.B;
+    const vx=res.R[0]-res.B[0],vy=res.R[1]-res.B[1];res.richtungGrad=((Math.atan2(vy,vx)*180/Math.PI)%180+180)%180;
+    if((S.moon.q||1)<0.998){const ka=(((S.moon.phi||0)+90)%180+180)%180,dw=Math.abs(res.richtungGrad-ka)%180;res.kleineAchseGrad=ka;res.abweichungGrad=Math.min(dw,180-dw)}
+    return res;
+  }
+  return null;
+}
+/* Schalter: „Objektivprofil“ = Vignettierung + Farbquerfehler, „Farbversatz“ = Dispersion messen und korrigieren.
+   Die Photosite-Lage (Blockmitte) wird korrigiert, sobald einer der beiden an ist.
+   Nach der ersten Mondsuche einer Serie: Farbversatz messen, Rot/Blau aller Bilder einmal neu abtasten, Farbe neu anwenden.
+   true, wenn sich die Bilder geändert haben (dann neu ausrichten und den Mond neu suchen). */
+function lensChroma(){
+  const L=S.lens,fr=S.frames.filter(f=>f.raw&&!f.chromaDone);
+  if(!L||!fr.length||!(S.p.objKorr||S.p.dispMessen))return false;   /* beide aus: Rot/Blau bleiben wie von LibRaw (bis v2.9) */
+  let disp=null;
+  if(S.p.dispMessen&&S.moon.ok&&S.moon.src==='Randkante')disp=measureDispersion(L);
+  for(const f of fr){chromaWarp(f.cam,L,disp,S.p.objKorr);f.chromaDone=true}
+  S.farbv=disp;
+  applyColor(S.frames,S.color);
+  return true;
+}
+function lensInfoText(){
+  const L=S.lens;if(!L)return '';
+  if(!S.p.objKorr&&!S.p.dispMessen)return 'Objektivkorrektur und Farbversatz aus.';
+  const p=L.prof,parts=[];
+  if(!S.p.objKorr)parts.push('Objektivprofil aus.');
+  else if(!p)parts.push(`Kein Objektivprofil für „${L.ex.lens||'unbekannt'}“${S.lcp?' (LCP passt nicht)':''}: nur Blockmitte.`);
+  else{
+    if(p.vign){const v=p.vign,r2=((L.Wf-1-v.x0)/v.fx)**2+((L.Hf-1-v.y0)/v.fy)**2;parts.push(`Vignettierung (Ecke ×${(1/(1+r2*(v.k[0]+r2*(v.k[1]+r2*v.k[2])))).toFixed(3)})`)}
+    if(p.tca&&S.p.objKorr){const t=p.tca,rr=Math.hypot(L.Wf-1-t.x0,L.Hf-1-t.y0),u=rr/t.fx;parts.push(`Farbquerfehler (Ecke R ${(rr*(tcaScale(t.rot,u)-1)).toFixed(2)} px, B ${(rr*(tcaScale(t.blau,u)-1)).toFixed(2)} px)`)}
+    parts.unshift(`${p.quelle}, ${p.brennweite} mm, f/${p.blende}:`);
+  }
+  const d=S.farbv;
+  if(S.p.dispMessen)parts.push(d?`Farbversatz am Mondrand R (${d.R.map(v=>v.toFixed(2)).join(', ')}) B (${d.B.map(v=>v.toFixed(2)).join(', ')}) ±${Math.max(d.sR,d.sB).toFixed(2)} px (volle Aufl.)${d.angewandt?'':' – zu klein, nicht korrigiert'}`:'Farbversatz nicht messbar');
+  return parts.join(' ');
+}
 const RAWX=/\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$/i;
 function hue(i,n){return `hsl(${Math.round(i/Math.max(1,n)*300)} 70% 55%)`}
 
@@ -223,12 +476,15 @@ async function decodeFiles(files,call,first){
       const sc=Math.min(1,S.work/Math.max(src.w,src.h));
       S.W=Math.round(src.w*sc);S.H=Math.round(src.h*sc);S.srcW=src.w;S.srcH=src.h;
       S.srcInfo={w:src.w,h:src.h,raw:!!src.raw,halfSize:!!src.raw,model:src.meta.model||'',curve:src.curve||'',bits:src.bits||16};
+      S.lens=null;
     }else if(src.w!==S.srcW||src.h!==S.srcH){
       throw new Error(`${f.name} hat eine andere Bildgröße (${src.w}×${src.h}) als das erste Bild.`);
     }
+    if(n===0){S.farbv=null;if(src.raw&&!S.lens)S.lens=await lensSetup(src,f)}
     const rs=resampleTo(src,S.W,S.H);
+    if(src.raw&&S.lens&&S.p.objKorr)lensVignette(rs.cam,S.lens);
     let t=src.meta.t;if(!(t>0))t=tFromName(f.name);
-    out.push({id:n,name:f.name,file:f,cam:rs.cam,clip:rs.clip,mx:rs.mx,color:src.color||null,t:t>0?t:1,tKnown:t>0,evc:0,em:0,iso:src.meta.iso||0,ap:src.meta.ap||0,ts:src.meta.ts||0,zoneA:false,zoneB:true,dx:0,dy:0,al:null,dirty:true});
+    out.push({id:n,name:f.name,file:f,cam:rs.cam,clip:rs.clip,mx:rs.mx,color:src.color||null,t:t>0?t:1,tKnown:t>0,evc:0,em:0,iso:src.meta.iso||0,ap:src.meta.ap||0,ts:src.meta.ts||0,zoneA:false,zoneB:true,dx:0,dy:0,al:null,dirty:true,raw:!!src.raw,chromaDone:false});
     await tick();
   }
   return out;
@@ -237,6 +493,13 @@ async function withMaybeLib(files,fn){return files.filter(f=>RAWX.test(f.name)).
 
 async function loadFiles(files){
   files=[...files];if(!files.length||S.busy)return;
+  const lcps=files.filter(f=>/\.lcp$/i.test(f.name));
+  if(lcps.length){
+    files=files.filter(f=>!/\.lcp$/i.test(f.name));
+    try{S.lcp={name:lcps[0].name,...parseLCP(await lcps[0].text())};status(`Objektivprofil ${lcps[0].name} geladen (${S.lcp.ents.length} Einträge, ${S.lcp.info.lens||'Objektiv?'}).`,false)}
+    catch(e){status('Fehler: '+e.message,false);$('#status').classList.add('warn');return}
+    if(!files.length){reloadForLens();return}
+  }
   files.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
   const N=Math.max(2,S.perSeries|0),groups=[];
   if(files.length>N){for(let i=0;i<files.length;i+=N)groups.push(files.slice(i,i+N))}else groups.push(files);
@@ -252,6 +515,13 @@ async function loadFiles(files){
     S.frames=old.frames;S.series=old.series;S.cur=old.cur;S.demo=old.frames.some(f=>f.demoTrue);
     status('Fehler: '+e.message,false);$('#status').classList.add('warn');
   }finally{setBusy(false);renderSeries()}
+}
+/* Objektivkorrektur greift beim Dekodieren: nach einer Änderung die bearbeitete Serie neu lesen */
+function reloadForLens(){
+  const s=S.series[S.cur];
+  if(!s||!s.files||!S.frames.some(f=>f.raw)){$('#objinfo').textContent=S.frames.length?'Gilt nur für RAW-Dateien.':'';return}
+  S.lens=null;/* Profil neu bestimmen (z. B. nach einer LCP-Datei) */
+  loadSeriesInteractive(S.cur);
 }
 async function loadSeriesInteractive(i){
   const s=S.series[i];if(!s||S.busy)return;
@@ -958,7 +1228,7 @@ async function computeSeries(){
   if(S.busy||S.series.length<2||!S.frames.length)return;
   if(!S.moon.ok){status('Erst den Mond der bearbeiteten Serie finden.',false);return}
   setBusy(true);
-  const save={frames:S.frames,ref:S.ref,moon:{...S.moon},moonInfo:S.moonInfo,hdr:S.hdr,prof:S.prof,msg:S.msg,viewFrame:S.viewFrame,useSeries:S.useSeries,calib:S.calib};
+  const save={frames:S.frames,ref:S.ref,moon:{...S.moon},moonInfo:S.moonInfo,hdr:S.hdr,prof:S.prof,msg:S.msg,viewFrame:S.viewFrame,useSeries:S.useSeries,calib:S.calib,farbv:S.farbv};
   const tpl=save.frames.map(f=>({zoneA:f.zoneA,zoneB:f.zoneB,evc:f.evc}));
   const notes=[];
   try{
@@ -979,6 +1249,8 @@ async function computeSeries(){
       autoAlign();await ensureAlignedAsync();calibrateExposures();
       S.moon={...save.moon,ok:false};
       if(!fitMoon()){s.res=null;notes.push(`${s.name}: Mond nicht gefunden`);return}
+      if(lensChroma()){await ensureAlignedAsync();calibrateExposures();if(!fitMoon()){s.res=null;notes.push(`${s.name}: Mond nicht gefunden`);return}}
+      s.farbv=S.farbv;
       const mm={...S.moon};
       status(`${s.name}: fusionieren …`,true);await tick();
       let hd=null;if(gpuUse()){try{hd=await gpuMerge(false)}catch(e){gpuFail(e)}}
@@ -998,7 +1270,7 @@ async function computeSeries(){
     if(needLib)await withLib(body);else await body(null);
     checkGlare(refRgb,save.moon,notes);
   }finally{
-    Object.assign(S,{frames:save.frames,ref:save.ref,moon:save.moon,moonInfo:save.moonInfo,hdr:save.hdr,prof:save.prof,msg:save.msg,viewFrame:save.viewFrame,calib:save.calib});
+    Object.assign(S,{frames:save.frames,ref:save.ref,moon:save.moon,moonInfo:save.moonInfo,hdr:save.hdr,prof:save.prof,msg:save.msg,viewFrame:save.viewFrame,calib:save.calib,farbv:save.farbv});
     S.frames.forEach(f=>f.al||(f.dirty=true));
     setBusy(false);
   }
@@ -1140,6 +1412,12 @@ async function pipeline(){
   calibrateExposures();
   status('Mond suchen …',true);await tick();
   fitMoon();
+  if(lensChroma()){
+    status('Farbversatz korrigiert, neu ausrichten …',true);await tick();
+    await ensureAlignedAsync();calibrateExposures();fitMoon();
+  }
+  if(S.series[S.cur])S.series[S.cur].farbv=S.farbv;
+  $('#objinfo').textContent=lensInfoText();
   if(S.moon.ok&&S.p.alignMode==='annulus'){autoAlign();ensureAligned();calibrateExposures();fitMoon()}
   if(S.moon.ok){S.p.d0=0.08;S.p.d1=0.35}
   setupGeoSliders();syncSliders();renderTable();renderSeries();
@@ -1570,6 +1848,8 @@ $('#alignmode').addEventListener('change',e=>{S.p.alignMode=e.target.value});
 $('#zero').addEventListener('click',()=>{S.frames.forEach(f=>{f.dx=0;f.dy=0;f.dirty=true});calibrateExposures();renderTable();request('merge',1)});
 $('#fitmoon').addEventListener('click',async()=>{if(S.busy)return;status('Mond suchen …',true);await tick();fitMoon();setupGeoSliders();$('#alignmsg').textContent='';request('merge',1)});
 $('#ellipse').addEventListener('change',()=>$('#fitmoon').click());
+$('#objkorr').addEventListener('change',e=>{S.p.objKorr=e.target.checked;reloadForLens()});
+$('#dispkorr').addEventListener('change',e=>{S.p.dispMessen=e.target.checked;reloadForLens()});
 $('#usegpu').addEventListener('change',e=>{GPU.want=e.target.checked;gpuBadge();request('merge',1)});
 gpuInit().then(()=>{gpuBadge();updateInfo();if(gpuUse()&&S.frames.length)request('merge',1)});
 $('#clickmoon').addEventListener('click',()=>{S.pick=!S.pick;ov.classList.toggle('pick',S.pick);$('#clickmoon').textContent=S.pick?'Jetzt ins Bild klicken':'Mitte anklicken';drawOverlay()});
@@ -1642,9 +1922,22 @@ function paramsJSON(){
   return {version:VERSION,arbeitsaufloesung:[S.W,S.H],quelle:{breite:si.w,hoehe:si.h,raw:!!si.raw,halbeGroesse:!!si.halfSize,kamera:si.model||'',faktorZuQuelle:+fs.toFixed(6),hinweis:si.halfSize?'Quelle ist das RAW in halber Größe (LibRaw half_size). Faktor zur vollen Sensorauflösung zusätzlich ×2.':''},
     farbe:S.color?{weissabgleich:S.color.mul,matrix:S.color.M,quelle:S.color.src}:null,
     mond:{cx:+S.moon.cx.toFixed(3),cy:+S.moon.cy.toFixed(3),r:+S.moon.r.toFixed(3),abplattung:+(1-(S.moon.q||1)).toFixed(5),grosseAchseGrad:+(S.moon.phi||0).toFixed(2),methode:S.moon.src},
+    objektiv:objektivJSON(),
     sonnenmitte:{dx:+S.sun.dx.toFixed(2),dy:+S.sun.dy.toFixed(2)},referenzbild:S.ref,parameter:S.p,
     bilder:S.frames.map((f,i)=>({datei:f.name,t:f.t,evc:f.evc,iso:f.iso,blende:f.ap,belichtungExif:exf[i],belichtungGemessen:f.em||null,zoneA:f.zoneA,zoneB:f.zoneB,dx:+f.dx.toFixed(3),dy:+f.dy.toFixed(3)})),
-    serien:S.series.length>1?S.series.map((s,i)=>({name:s.name,dateien:s.files?s.files.map(f=>f.name):[],bearbeitet:i===S.cur,verwendet:!!(s.use&&(s.res||i===S.cur)),drehungGrad:s.res?+s.res.reg.th.toFixed(4):null,versatz:s.res?[+s.res.reg.tx.toFixed(3),+s.res.reg.ty.toFixed(3)]:null,helligkeit:s.res?+s.res.reg.k.toFixed(5):null,mond:s.res?s.res.moon:null})):[]};
+    serien:S.series.length>1?S.series.map((s,i)=>({name:s.name,dateien:s.files?s.files.map(f=>f.name):[],bearbeitet:i===S.cur,verwendet:!!(s.use&&(s.res||i===S.cur)),drehungGrad:s.res?+s.res.reg.th.toFixed(4):null,versatz:s.res?[+s.res.reg.tx.toFixed(3),+s.res.reg.ty.toFixed(3)]:null,helligkeit:s.res?+s.res.reg.k.toFixed(5):null,mond:s.res?s.res.moon:null,farbversatz:dispJSON(s.farbv)})):[]};
+}
+/* Objektivprofil und Farbversatz für das JSON; Längen in Pixeln der vollen Sensorauflösung */
+function dispJSON(d){
+  if(!d)return null;const r=v=>+v.toFixed(3);
+  return {R:d.R.map(r),B:d.B.map(r),sR:r(d.sR),sB:r(d.sB),angewandt:!!d.angewandt,bild:d.bild,strahlen:[d.n,d.N],richtungGrad:+d.richtungGrad.toFixed(1),
+    kleineAchseGrad:d.kleineAchseGrad!=null?+d.kleineAchseGrad.toFixed(1):null,abweichungGrad:d.abweichungGrad!=null?+d.abweichungGrad.toFixed(1):null,einheit:'Pixel volle Auflösung, Rot bzw. Blau minus Grün'};
+}
+function objektivJSON(){
+  const L=S.lens;if(!L)return null;const p=L.prof;
+  return {an:!!S.p.objKorr,objektiv:L.ex.lens,brennweite:L.ex.focal,blende:L.ex.N,pixelMm:+L.ex.pix.toPrecision(6),pixelGeschaetzt:!!L.ex.pixGeschaetzt,
+    quelle:p?p.quelle:null,vignettierung:!!(p&&p.vign),farbquerfehler:!!(p&&p.tca),blockmitte:!!L.ofs,hinweis:p?p.hinweis:[],
+    farbversatzMessen:!!S.p.dispMessen,farbversatz:dispJSON(S.farbv)};
 }
 /* Parameter plus Info (Rechner, Zeiten, Info-Feld, Historie) */
 function infoJSON(kind){
@@ -1709,7 +2002,7 @@ function histRestore(j){
   try{
     const sn=e.s;
     if(sn.p.wbMode!==S.p.wbMode){$('#wbmode').value=sn.p.wbMode;$('#wbmode').dispatchEvent(new Event('change'))}
-    Object.assign(S.p,sn.p);S.moon={...sn.moon};S.sun={...sn.sun};S.ref=sn.ref;S.combMode=sn.combMode;
+    Object.assign(S.p,sn.p,{objKorr:S.p.objKorr,dispMessen:S.p.dispMessen});/* Objektivkorrektur wirkt beim Dekodieren, nicht per Historie */S.moon={...sn.moon};S.sun={...sn.sun};S.ref=sn.ref;S.combMode=sn.combMode;
     sn.ser.forEach((u,k)=>{if(S.series[k])S.series[k].use=u});
     S.useSeries=sn.useSeries&&S.series.some(s=>s.res);
     if(sn.fr.length===S.frames.length)S.frames.forEach((f,k)=>{const a=sn.fr[k];if(f.dx!==a[4]||f.dy!==a[5])f.dirty=true;[f.t,f.evc,f.zoneA,f.zoneB,f.dx,f.dy,f.em]=a});

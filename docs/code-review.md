@@ -90,11 +90,28 @@ Einstellungen aus v2.7 (Belichtung, Kompression, Radialausgleich) passen deshalb
   Blau-Kanten an Grün angleicht. Gemessen wird deshalb auf den Bayer-Ebenen (Halbbild mit Blockmitten-Lage),
   korrigiert wird vor dem Demosaicing (`cfa_plane_warp`).
 
+## Tool 2.10: Objektivprofil und Farbversatz (PR 6)
+
+- Dieselben Modelle wie `vollaufloesung/objektiv.py`, in JavaScript (`lensProfile`, `parseLCP`, `readExif`).
+  Lensfun-Auszug als Tabelle im Tool; eine Adobe-LCP-Datei kann man mit den Bildern hineinziehen.
+- Vignettierung direkt nach dem Verkleinern auf `f.cam`. Rot und Blau werden einmal neu abgetastet:
+  Farbquerfehler, Photosite-Lage in der halben Größe (±0,5 Sensorpixel, aus LibRaw `filters` und `flip`) und
+  Dispersion zusammen (`chromaWarp`). Danach Farbe neu anwenden, neu ausrichten, Mond neu suchen.
+- Dispersion wird auf einer Kopie gemessen, in der Querfarbfehler und Photosite-Lage schon korrigiert sind.
+  Den Modell-Versatz nur rechnerisch abzuziehen ergab in Blau bis 0,3 px Fehler, weil die Randsuche je nach
+  Subpixel-Lage zum Raster leicht verschoben misst und die Kanäle dann verschiedene Lagen haben.
+- Geprüft an den Testserien: Profil gleich dem Skript (Ecke ×1,101, R −1,02 px, B −0,60 px), Pixelabstand aus
+  EXIF 3,2005 µm. Farbversatz in „RAW halbe Größe“ Serie 1 R (−0,30, +0,83), B (+0,21, −0,80) gegen Skript
+  R (−0,29, +0,85), B (+0,21, −0,86); Serie 2 R (−0,43, +0,94), B (+0,40, −0,64) gegen R (−0,44, +0,95),
+  B (+0,35, −0,65). Bei 1400 px Arbeitsbreite 0,2–0,5 px daneben. Rest nach der Korrektur ≤ 0,15 px. Tool gegen Skript (beide mit
+  Korrektur): äußere Korona Versatz −0,2 % (vorher +1,5 % ohne Vignettierung im Tool).
+
 ## Offene Punkte (Stand 07.12.2026)
 
-- Im Tool: Objektivprofil (Vignettierung, Farbquerfehler) und Farbversatz-Messung wie im Skript 1.2; Streulicht-Halo.
+- Streulicht-Halo um den Mond.
+- Richtungsabweichung Farbversatz gegen kleine Ellipsenachse (17–30°) mit Christians LCP-Profil erneut ansehen.
 - Kopfkommentare in `mergeFrames`, `warpFrame`, `registerSeries`, `toneRGB`, `paramsJSON`.
-- sRGB-Kennzeichnung in PNG/TIFF16; Kanalversatz von R/B (±¼ px) bei „RAW halbe Größe“ im Tool (im Skript mit 1.2 erledigt).
+- sRGB-Kennzeichnung in PNG/TIFF16.
 
 - Echte GPU-Zeiten auf Christians PC (RTX 5070) stehen aus.
 - Ausrichtung und Mondsuche laufen single-thread.

@@ -163,9 +163,10 @@ Pixel dadurch von 27 841 auf 36 868.
 
 ## Abweichungen vom Tool (bewusst)
 
-- **Objektivprofil und Farbversatz (ab 1.2)** gibt es bisher nur im Skript; das Tool folgt in einem eigenen
-  Schritt. Für den Vergleich Tool gegen Skript (`tests/vergleich_tool.py`) deshalb mit
-  `--objektiv aus --farbversatz aus` rechnen.
+- **Objektivprofil und Farbversatz** hat das Tool ab 2.10 auch, aber in der Arbeitsauflösung und nach LibRaw
+  half_size statt vor dem Demosaicing. Das Skript misst den Farbversatz selbst (`--farbversatz auto`) und übernimmt
+  ihn nicht aus dem JSON. Für den Vergleich Tool gegen Skript beide mit Korrektur rechnen, oder das Tool mit beiden
+  Schaltern aus und das Skript mit `--objektiv aus --farbversatz aus`.
 
 - **Glättung vor der Serien-Registrierung (σ = F).** In voller Auflösung bevorzugt die Varianz-Kostenfunktion
   sonst Halbpixel-Lagen, an denen die Interpolation das Rauschen mittelt. Im synthetischen Test mit 0,6° Drehung
