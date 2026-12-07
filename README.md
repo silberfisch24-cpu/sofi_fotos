@@ -12,11 +12,12 @@ mehrere Serien à 7 Belichtungen über die Totalität.
 
 | Pfad | Was |
 |------|-----|
-| `tool/finsternis-fusion.html` | **Finsternis-Fusion v2.8**: interaktives Tool, eine einzige HTML-Datei ohne Internet-Abhängigkeit (gebaut). |
+| `tool/finsternis-fusion.html` | **Finsternis-Fusion v2.9**: interaktives Tool, eine einzige HTML-Datei ohne Internet-Abhängigkeit (gebaut). |
 | `tool/src/` | Quellen des Tools: `app.js`, `head.html`, `vendor/` (pako, UTIF, LibRaw-WASM + Worker). |
 | `scripts/build.py` | Baut die HTML aus `tool/src/` (`--check` prüft, ob sie aktuell ist). |
 | `scripts/serve.py`, `start-tool.bat` | Startet das Tool lokal mit den Headern, die die RAW-Dekodierung braucht. |
 | `tests/tool_regression.js` | Regressionstest mit den eingebauten Beispieldaten (Ausrichtung, Mond, Belichtung, CPU = GPU). |
+| `vollaufloesung/` | **Skript für volle Auflösung**: wendet das exportierte JSON auf die Original-RAWs an ([Anleitung](vollaufloesung/README.md)). |
 | `docs/code-review.md` | Review-Befunde und was davon erledigt ist. |
 | `THIRD_PARTY_LICENSES.md` | Lizenzen der eingebetteten Bibliotheken. |
 | `docs/bilder/` | Screenshot des Layouts. |
@@ -63,8 +64,13 @@ Fusion und Entwicklung laufen per WebGPU auf der Grafikkarte (sonst auf dem Proz
 RAW-Dekodierung und Verschieben parallel in Web Workern. Gerechnet wird in einer
 Arbeitsauflösung (bis „RAW halbe Größe“).
 
-**Grenzen**: Die volle Sensorauflösung ist im Browser nicht machbar; dafür ist ein Skript
-geplant, das die exportierten JSON-Parameter auf die Original-CR3s anwendet.
+**Volle Auflösung**: Im Browser wäre die volle Sensorauflösung zu langsam. Dafür gibt es das Skript
+`vollaufloesung/finsternis_voll.py`. Es nimmt das exportierte JSON (oder ein exportiertes TIFF/PNG)
+und rechnet dieselben Schritte mit den Original-CR3s in 6984 × 4660 px. Die Anleitung steht in
+[vollaufloesung/README.md](vollaufloesung/README.md).
+
+**Neu in v2.9**: Tageslicht ist jetzt der Standard-Weißabgleich. Die radiale Verstärkung wird zwischen den
+Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Auflösung Ringe ergab.
 
 ## Entwicklung
 
