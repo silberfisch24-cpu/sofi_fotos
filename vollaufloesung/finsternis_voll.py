@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.3'
+VERSION = '1.4'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)
@@ -112,6 +112,7 @@ def decode(path, half, demosaic, flat=None, korr=None, disp=None):
         import rawpy
         with rawpy.imread(path) as r:
             sat = raw_saturated(r)  # vor postprocess lesen: half_size verkleinert die Rohdaten im Objekt
+            hot_pixels(r)
             cfa_ok = korr is not None and korr.cfa(r, half, disp)
             img = r.postprocess(half_size=half, output_bps=16, gamma=(1, 1), no_auto_bright=True,
                                 use_camera_wb=False, use_auto_wb=False, user_wb=[1, 1, 1, 1],
@@ -163,6 +164,47 @@ def decode(path, half, demosaic, flat=None, korr=None, disp=None):
     if korr is not None and RAWX.search(name):
         korr.vignettierung(cam, flat is not None, flip)
     return {'name': name, 'cam': cam, 'mx': mx, 'clip': clip, 'color': color, 'meta': meta}
+
+
+HOT_K, HOT_KO, HOT_ABS = 2.0, 1.5, 0.002
+
+
+def hot_pixels(r):
+    """Hot-Pixel vor dem Mitteln, gleiches Kriterium wie hotPixels im Tool, hier direkt auf den vier Bayer-Ebenen
+    (in-place in r.raw_image_visible, also vor Farbquerfehler-Korrektur und Demosaicing): Eine Photosite ist defekt,
+    wenn sie > 2 × Maximum ihrer 8 gleichfarbigen Nachbarn + 0,2 % des Weißpunkts liegt und keine der drei anderen
+    Photosites ihres 2×2-Blocks so herausgehoben ist (> 1,5 × deren Nachbarmaximum). Ein Stern (Airy-Scheibe bei f/8
+    ≈ 3,4 Photosites) hebt alle Farben an und bleibt. Ersatz: Median der 8 Nachbarn. Rückgabe: Anzahl.
+    Unterschied zum Tool: Dort ist G der Mittelwert beider G-Photosites, hier wird jede G-Ebene einzeln geprüft."""
+    a = r.raw_image_visible
+    H, W = a.shape[0] & ~1, a.shape[1] & ~1
+    blk = np.array(r.black_level_per_channel, np.float64)
+    cols = r.raw_colors_visible[:2, :2]
+    white = float(r.white_level)
+    planes, nmax = [], []
+    for (i, j) in ((0, 0), (0, 1), (1, 0), (1, 1)):
+        pl = np.maximum(a[i:H:2, j:W:2].astype(np.float32) - blk[cols[i, j]], 0)
+        pd = np.pad(pl, 1, mode='edge')
+        h, w = pl.shape
+        nb = np.stack([pd[1 + dy:1 + dy + h, 1 + dx:1 + dx + w] for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx])
+        planes.append(pl); nmax.append(nb.max(0))
+    ab = HOT_ABS * (white - blk.mean())
+    n = 0
+    for k in range(4):
+        hot = (planes[k] > HOT_K * nmax[k] + ab)
+        for k2 in range(4):
+            if k2 != k:
+                hot &= ~(planes[k2] > HOT_KO * nmax[k2] + ab)
+        hot[0, :] = hot[-1, :] = False; hot[:, 0] = hot[:, -1] = False  # Rand wie im Tool nicht prüfen
+        ys, xs = np.nonzero(hot)
+        if not len(ys):
+            continue
+        pl = planes[k]
+        nbv = np.stack([pl[ys + dy, xs + dx] for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx])
+        i, j = ((0, 0), (0, 1), (1, 0), (1, 1))[k]
+        a[i + 2 * ys, j + 2 * xs] = np.round(np.median(nbv, 0) + blk[cols[i, j]]).astype(a.dtype)
+        n += len(ys)
+    return n
 
 
 def raw_saturated(r):
@@ -934,10 +976,14 @@ def merge_series(K, s, p, want_b):
 
 
 # ====================================================================== Serien registrieren
+REG_D0, REG_D1 = 1.25, 2.5  # nur innere Korona, beide Monde bis 1,25 R ausgeblendet (wie REG im Tool ab v2.12)
+
+
 def register_series(K, refL, ref_moon, Lb, mov_moon, F, init=None, npts=(20000, 200000), trunc=0.0):
     """Serie an der Korona auf die Referenz legen (registerSeries im Tool):
     q = Rot(θ)·(p − c) + c + t mit c = Mondmitte der Referenz; Kosten = Varianz der Log-Differenz im Ring
-    1,15…4 R (Mond der Serie ausgeblendet). Suchraster aus dem Tool, Versätze in Ausgabepixeln (×F).
+    REG_D0…REG_D1 (1,25…2,5 R; bis 1.3: 1,15…4 R, Mond der Serie ab 1,12 R ausgeblendet; die Mondkante zog die Lösung
+    um ≈ 1 px mit, Tool-Test mit Beispielserie 2: Fehler 1,05 px alt, 0,025 px neu). Suchraster aus dem Tool, Versätze in Ausgabepixeln (×F).
 
     Bewusste Abweichung vom Tool, nötig erst in voller Auflösung: refL und Lb werden vorher mit σ = F
     geglättet (smooth_for_registration, entspricht etwa der Flächenmittelung auf Arbeitsauflösung im Tool).
@@ -951,7 +997,7 @@ def register_series(K, refL, ref_moon, Lb, mov_moon, F, init=None, npts=(20000, 
     ys, xs = np.mgrid[2:H - 2:2, 2:W - 2:2]
     d = np.hypot(xs - cx, ys - cy) / R
     l = refL[ys, xs]
-    sel = (d >= 1.15) & (d <= 4) & np.isfinite(l)
+    sel = (d >= REG_D0) & (d <= REG_D1) & np.isfinite(l)
     allp = np.stack([xs[sel], ys[sel], l[sel]], 1).astype(np.float64)
     if len(allp) < 500:
         return None
@@ -961,7 +1007,7 @@ def register_series(K, refL, ref_moon, Lb, mov_moon, F, init=None, npts=(20000, 
         return np.ascontiguousarray(allp[::st])
 
     coarse, fine = pick(npts[0]), pick(npts[1])
-    Rm = mov_moon['r'] * 1.12
+    Rm = mov_moon['r'] * REG_D0
     mcx, mcy = mov_moon['cx'], mov_moon['cy']
     cost = lambda pts, th, tx, ty: K.reg_cost(pts, Lb, th, tx, ty, cx, cy, mcx, mcy, Rm, trunc)
     g = (mcx - cx, mcy - cy)
@@ -1061,12 +1107,20 @@ def compute_profile(hdr, moon, sun, bw, step):
     return sm
 
 
-def gain_lut(prof, alpha, R, bw):
-    """Radialausgleich: Verstärkung exp(α·(P(1,25 R) − P(r))), begrenzt auf ×/÷ 300 (gainLUT im Tool)."""
+def sky_level(prof, R, bw):
+    """Himmel = niedrigster Wert des geglätteten Radialprofils ab 2 R (wie computeProfile im Tool ab v2.12)."""
+    b2 = min(len(prof) - 1, round(2 * R / bw))
+    return float(np.exp(prof[b2:].min()))
+
+
+def gain_lut(prof, alpha, R, bw, sky=0.0):
+    """Radialausgleich: Verstärkung exp(α·(C(1,25 R) − C(r))), C = ln max(e^P − Himmel, Himmel), begrenzt auf ×/÷ 300
+    (gainLUT im Tool). Ohne Himmelsabzug (sky = 0) wie bis Skript 1.3."""
     n = len(prof)
     rn = min(n - 1, round(R * 1.25 / bw))
     cap = math.log(300)
-    return np.exp(np.clip(alpha * (prof[rn] - prof), -cap, cap)).astype(np.float64)
+    lc = np.log(np.maximum(np.maximum(np.exp(prof) - sky, sky), 1e-30))
+    return np.exp(np.clip(alpha * (lc[rn] - lc), -cap, cap)).astype(np.float64)
 
 
 def write_tiff(path, data, desc):
@@ -1306,11 +1360,13 @@ def main():
             + (f', Detail {filt["detail"]:g}' if filt['art'] == 'hochpass' else '') + f'): {time.time() - t_f:.1f} s')
     prot['koronaFilter'] = filt
     prof = compute_profile(dev, moon, sun, bw, max(1, int(round(F / 2))))
-    gl = gain_lut(prof, p['alpha'], moon['r'], bw)
+    sky = p.get('himmel', 0.0) * sky_level(prof, moon['r'], bw)  # ältere JSON ohne „himmel“: kein Abzug
+    gl = gain_lut(prof, p['alpha'], moon['r'], bw, sky)
     out16 = np.empty((H, W, 3), np.uint16)
     cx, cy, R, c, sn, iq = moon_args(moon)
     K.tone(dev, 2.0 ** p['ev'], p['bp'], p['ks'], p['gam'], p['sat'], gl, 1 / bw, sun[0], sun[1], cx, cy, R, a.mondkante,
-           black, c, sn, iq, out16)
+           black, c, sn, iq, out16, sky)
+    prot['himmel'] = sky
 
     info = {'skript': f'finsternis_voll.py {VERSION}', 'aufloesung': [W, H], 'faktor': F, 'mond': {k: moon[k] for k in ('cx', 'cy', 'r', 'q', 'phi')},
             'sonnenmitte': sun, 'serienGemittelt': [d['name'] for d in done], 'mittelung': comb_mode, 'koronaFilter': filt, 'tool': {k: J.get(k) for k in ('version', 'parameter', 'farbe')}}
