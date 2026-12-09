@@ -1,7 +1,7 @@
-// Test der Neuerungen in Tool v2.12. Aufruf wie tool_regression.js:
+// Test der Neuerungen in Tool v2.12/2.13. Aufruf wie tool_regression.js:
 //   python scripts/serve.py --kein-browser &   dann   NODE_PATH=$(npm root -g) node tests/tool_v212.js [URL]
-// Prüft: (1) Hot-Pixel-Filter entfernt eine einzelne Photosite, lässt einen Stern (alle Kanäle, Airy-Breite) stehen,
-// (2) „Himmel abziehen“: konstanter Himmel unter der Beispielkorona wird schwarz, CPU = GPU,
+// Prüft: (1) Hot-Pixel-Filter entfernt eine einzelne Photosite, lässt Sterne (alle Kanäle, σ 0,3…1,4 px, auch halb versetzt) stehen,
+// (2) „Himmel abziehen“: konstanter farbiger Himmel unter der Beispielkorona wird schwarz, CPU = GPU,
 // (3) Zahleneingabe in Anzeigeeinheit (%), (4) Serien-Registrierung auf der inneren Korona gegen die
 // Wahrheit der Beispieldaten (Serie 2: 0,6°, Versatz 38/−14 px), alter Ring 1,15…4 R zum Vergleich.
 const {chromium}=require('playwright');
@@ -13,23 +13,27 @@ const URL_=process.argv[2]||'http://127.0.0.1:8765/finsternis-fusion.html';
   await pg.goto(URL_);
   const idle=()=>pg.waitForFunction(()=>window.__S&&!__S.busy&&!__S.pipe&&__S.hdr&&document.querySelector('#busy').hidden,null,{timeout:300000,polling:300});
   const hot=await pg.evaluate(()=>{
-    const w=60,h=60,d=new Uint16Array(w*h*3);
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++)for(let c=0;c<3;c++)d[(y*w+x)*3+c]=1000+10*x+((x*7+y*13+c*5)%11);
-    d[(10*w+10)*3]=20000;/* defekte Rot-Photosite */
-    const sg=0.7;/* Stern: Gauß, σ = 0,7 Halbgrößen-Pixel (Airy f/8 ≈ 11 µm ≈ 1,7 px halb) */
-    for(let y=27;y<34;y++)for(let x=27;x<34;x++){const g=Math.exp(-((x-30.2)**2+(y-30)**2)/(2*sg*sg));for(let c=0;c<3;c++)d[(y*w+x)*3+c]+=Math.round(20000*g*[1,0.9,0.8][c])}
-    const star=d[(30*w+30)*3+1],n=hotPixels({w,h,ch:3,data:d});
-    return {n,hotNachher:d[(10*w+10)*3],sternErhalten:d[(30*w+30)*3+1]===star};
+    /* Stern als Gauß, σ = 0,3…1,4 Halbgrößen-Pixel, mittig und halb versetzt; dazu eine defekte Rot-Photosite */
+    const w=60,h=60,res={n:[],hotNachher:0,sternErhalten:true};
+    for(const sg of [0.3,0.5,0.7,1,1.4])for(const [ox,oy] of [[0,0],[0.5,0],[0.5,0.5]]){
+      const d=new Uint16Array(w*h*3);
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++)for(let c=0;c<3;c++)d[(y*w+x)*3+c]=1000+10*x+((x*7+y*13+c*5)%11);
+      d[(10*w+10)*3]=20000;
+      for(let y=24;y<37;y++)for(let x=24;x<37;x++){const g=Math.exp(-((x-30-ox)**2+(y-30-oy)**2)/(2*sg*sg));for(let c=0;c<3;c++)d[(y*w+x)*3+c]+=Math.round(20000*g*[1,0.9,0.8][c])}
+      const st=d.slice(),n=hotPixels({w,h,ch:3,data:d});res.n.push(n);res.hotNachher=Math.max(res.hotNachher,d[(10*w+10)*3]);
+      for(let y=24;y<37;y++)for(let x=24;x<37;x++)for(let c=0;c<3;c++)if(d[(y*w+x)*3+c]!==st[(y*w+x)*3+c])res.sternErhalten=false;
+    }
+    res.n=Math.max(...res.n)===1&&Math.min(...res.n)===1?1:res.n.join(',');return res;
   });
   await pg.click('text=Demo');await pg.waitForTimeout(500);await idle();await pg.waitForTimeout(1500);await idle();
   const sky=await pg.evaluate(async()=>{
     const S=__S,hd=S.hdr,P=hd.w*hd.h,s0=0.05*Math.max(...Array.from(hd.rgb.subarray(0,3*P)).filter(isFinite).slice(0,1));
     let mx=0;for(let i=0;i<P*3;i++)if(hd.rgb[i]>mx)mx=hd.rgb[i];
-    const sk=2e-4*mx;for(let i=0;i<P*3;i++)hd.rgb[i]+=sk;/* konstanter Himmel */
+    const sk=2e-4*mx,col=[0.8,1,1.5];for(let i=0;i<P*3;i++)hd.rgb[i]+=sk*col[i%3];/* konstanter, bläulicher Himmel */
     computeProfile();
-    const corner=(o)=>{let s=0,n=0;for(let y=0;y<20;y++)for(let x=0;x<20;x++){const q=(y*hd.w+x)*4;s+=o[q+1];n++}return s/n};
+    const corner=(o)=>{const s=[0,0,0];let n=0;for(let y=0;y<20;y++)for(let x=0;x<20;x++){const q=(y*hd.w+x)*4;for(let c=0;c<3;c++)s[c]+=o[q+c];n++}return Math.max(...s)/n};
     const ring=(o)=>{const R=S.moon.r/hd.s,cx=S.moon.cx/hd.s,cy=S.moon.cy/hd.s;let s=0,n=0;for(let a=0;a<360;a+=3){const x=Math.round(cx+1.6*R*Math.cos(a*Math.PI/180)),y=Math.round(cy+1.6*R*Math.sin(a*Math.PI/180));s+=o[(y*hd.w+x)*4+1];n++}return s/n};
-    const res={himmelGeschaetzt:S.prof.sky0/sk};
+    const res={himmelGeschaetzt:S.prof.sky.map((v,c)=>+(v/(sk*col[c])).toFixed(3))};
     for(const h of [0,1]){S.p.himmel=h;const o=toneRGB(hd.rgb,hd.w,hd.h,hd.s,8);res['ecke_'+h]=corner(o);res['ring16R_'+h]=ring(o)}
     if(GPU.ok){GPU.hdrSrc=null;const g=await gpuTone(hd),c=toneRGB(hd.rgb,hd.w,hd.h,hd.s,8);let m=0;for(let i=0;i<g.length;i++)m=Math.max(m,Math.abs(g[i]-c[i]));res.gpuCpuMax=m}
     return res;

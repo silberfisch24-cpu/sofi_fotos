@@ -1380,7 +1380,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.12';
+const VERSION='2.13';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -1490,23 +1490,25 @@ async function decodeRaw(file,call){
    einer Photosite, G aus zweien. Eine defekte Photosite hebt daher nur EINEN Kanal eines Pixels an. Ein Stern oder eine
    Protuberanz ist dagegen durch Beugung (Airy-Scheibe bei f/8 ≈ 11 µm ≈ 3,4 Photosites) und Luftunruhe über mehrere
    Pixel und alle Kanäle verteilt. Kriterium je Kanal: Wert > 2 × Maximum der 8 Nachbarn + 0,2 % des Weißpunkts, und
-   kein anderer Kanal desselben Pixels ist so herausgehoben (> 1,5 × sein Nachbarmaximum). Ersatz: Median der 8 Nachbarn.
+   kein anderer Kanal desselben Pixels ist herausgehoben (> 1,5 × Median seiner 8 Nachbarn + 0,2 %). Ersatz: Median der
+   8 Nachbarn. Median statt Maximum (v2.13, QA PR 8): Bei scharfen Sternen (σ ≤ 1,2 Photosites) sind die Nachbarn
+   jenseits des Sterns so hell wie das Pixel selbst; gegen das Maximum gälte der Stern als Hot-Pixel.
    Gleiches Kriterium im Skript (hot_pixels in finsternis_voll.py) auf den Bayer-Ebenen der Rohdaten. Rückgabe: Anzahl. */
 const HOT={K:2,KO:1.5,ABS:0.002};
 function hotPixels(src){
   const {w,h,data:d}=src,ch=src.ch;if(ch!==3||w<3||h<3)return 0;
   const one=d instanceof Float32Array?1:65535,abs=HOT.ABS*one,nb=new Float64Array(8),off=[-w-1,-w,-w+1,-1,1,w-1,w,w+1];
   const nmax=(p,c)=>{let m=0;for(const o of off){const v=d[(p+o)*3+c];if(v>m)m=v}return m};
+  const nmed=(p,c)=>{for(let k=0;k<8;k++)nb[k]=d[(p+off[k])*3+c];nb.sort();return (nb[3]+nb[4])/2};
   let n=0;
   for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
     const p=y*w+x;
     for(let c=0;c<3;c++){
       const v=d[p*3+c];if(v<=abs)continue;
       const m=nmax(p,c);if(v<=HOT.K*m+abs)continue;
-      let other=false;for(let c2=0;c2<3;c2++)if(c2!==c&&d[p*3+c2]>HOT.KO*nmax(p,c2)+abs){other=true;break}
+      let other=false;for(let c2=0;c2<3;c2++)if(c2!==c&&d[p*3+c2]>HOT.KO*nmed(p,c2)+abs){other=true;break}
       if(other)continue;
-      for(let k=0;k<8;k++)nb[k]=d[(p+off[k])*3+c];nb.sort();
-      d[p*3+c]=(nb[3]+nb[4])/2;n++;
+      d[p*3+c]=nmed(p,c);n++;
     }
   }
   return n;
@@ -2587,12 +2589,25 @@ function computeProfile(){
   for(let b=0;b<first;b++)v[b]=v[first];for(let b=last+1;b<nb;b++)v[b]=v[last];
   for(let b=first;b<=last;b++)if(isNaN(v[b])){let a=b-1;while(isNaN(v[a]))a--;let c=b+1;while(isNaN(v[c]))c++;v[b]=v[a]+(v[c]-v[a])*(b-a)/(c-a)}
   const sm=new Float64Array(nb);for(let b=0;b<nb;b++){let s=0,c=0;for(let k=-2;k<=2;k++){const q=b+k;if(q>=0&&q<nb){s+=v[q];c++}}sm[b]=s/c}
-  /* Himmel: niedrigster Wert des geglätteten Radialprofils ab 2 R (Sonnenmitte). Dazu gehört auch schwache äußere
-     Korona, die überall im Bild ist; Regler „Himmel abziehen“ (0…1,5) skaliert den Abzug. */
-  const b2=Math.min(nb-1,Math.round(2*R/bw));let mn=Infinity;for(let b=Math.max(b2,first);b<=last;b++)if(sm[b]<mn)mn=sm[b];
-  S.prof={bw,v:sm,sc,sky0:isFinite(mn)?Math.exp(mn):0};
+  /* Himmel: Ring mit dem niedrigsten Wert des geglätteten Radialprofils ab 2 R (Sonnenmitte), dort Median je Kanal
+     (± 2 Ringe), weil der Dämmerungshimmel farbig ist (v2.13, QA PR 8). Dazu gehört auch schwache äußere Korona, die
+     überall im Bild ist; Regler „Himmel abziehen“ (0…1,5) skaliert den Abzug. Keine Ebene/kein Verlauf: Bei 300 mm ist
+     das Bild nur ≈ 5 R hoch, ein Ebenenfit hätte keine koronafreien Stützstellen und zöge die äußere Korona mit ab. */
+  const b2=Math.min(nb-1,Math.round(2*R/bw));let mn=Infinity,bm=-1;for(let b=Math.max(b2,first);b<=last;b++)if(sm[b]<mn){mn=sm[b];bm=b}
+  const sky=[0,0,0];
+  if(bm>=0){
+    const A=[[],[],[]];
+    for(let y=0;y<h;y+=st)for(let x=st>1?(y/st)&1:0;x<w;x+=st){
+      if(md(x,y)<R*1.03||Math.abs(((Math.hypot(x-cx,y-cy)/bw)|0)-bm)>2)continue;
+      const o=(y*w+x)*3;for(let c=0;c<3;c++)A[c].push(hd.rgb[o+c]);
+    }
+    for(let c=0;c<3;c++){const a=A[c];if(a.length){a.sort((p,q)=>p-q);sky[c]=a[a.length>>1]}}
+  }
+  S.prof={bw,v:sm,sc,sky};
 }
-function skyY(){return S.prof?S.p.himmel*S.prof.sky0:0}
+/* Himmel je Kanal (linear) und seine Helligkeit Y, mit dem Regler skaliert */
+function skyRGB(){const s=S.prof?S.prof.sky:[0,0,0],k=S.p.himmel;return [s[0]*k,s[1]*k,s[2]*k]}
+function skyY(){const s=skyRGB();return 0.2126*s[0]+0.7152*s[1]+0.0722*s[2]}
 function gainLUT(){
   const pr=S.prof;if(!pr)return null;
   const a=S.p.alpha,n=pr.v.length,g=new Float32Array(n);
@@ -2611,7 +2626,7 @@ function toneRGB(rgb,w,h,sc,bits,opts={}){
   const NL=4096,ymax=8,lut=new Float32Array(NL+2),as=Math.asinh(ks);
   for(let i=0;i<=NL;i++){const t=i/NL,y=ymax*t*t;let f=ks>0.001?Math.asinh(ks*y)/as:y;lut[i]=Math.pow(clamp(f,0,1),ig)}
   lut[NL+1]=lut[NL];
-  const gl=opts.noGain?null:gainLUT(),pr=S.prof,sky=skyY();
+  const gl=opts.noGain?null:gainLUT(),pr=S.prof,[skR,skG,skB]=skyRGB();
   const sn=sunC(),scx=sn.x/sc,scy=sn.y/sc;
   const cx=S.moon.cx/sc,cy=S.moon.cy/sc,R=S.moon.r/sc,black=$('#black').checked,m0=R-1/sc,m1=R,md=moonMetric(sc);
   const outA=bits===8?new Uint8ClampedArray(w*h*4):new Uint16Array(w*h*3);
@@ -2622,7 +2637,7 @@ function toneRGB(rgb,w,h,sc,bits,opts={}){
       const o=(y*w+x)*3,dx=x-cx;
       let gain=G;
       if(gl){const sdx=x-scx,q=clamp(Math.sqrt(sdx*sdx+sdy*sdy)*ibw-0.5,0,glN),b=q|0,u=q-b;gain*=gl[b]*(1-u)+gl[Math.min(glN,b+1)]*u}
-      let r=(rgb[o]-sky)*gain,g=(rgb[o+1]-sky)*gain,bl=(rgb[o+2]-sky)*gain;
+      let r=(rgb[o]-skR)*gain,g=(rgb[o+1]-skG)*gain,bl=(rgb[o+2]-skB)*gain;
       let Y=0.2126*r+0.7152*g+0.0722*bl-bp;
       let f=0;
       if(Y>0){const t=Math.sqrt(Y/ymax);if(t>=1)f=lut[NL];else{const q=t*NL,i=q|0,u=q-i;f=lut[i]*(1-u)+lut[i+1]*u}}
@@ -3151,7 +3166,8 @@ struct T{ W:u32,H:u32,glN:u32,black:u32,
   G:f32,bp:f32,sat:f32,ibw:f32,
   scx:f32,scy:f32,cx:f32,cy:f32,
   R:f32,m0:f32,cphi:f32,sphi:f32,
-  iq:f32,useGain:u32,sky:f32,pad1:u32 };
+  iq:f32,useGain:u32,skyR:f32,skyG:f32,
+  skyB:f32,pad1:u32,pad2:u32,pad3:u32 };
 @group(0) @binding(0) var<uniform> t:T;
 @group(0) @binding(1) var<storage,read> hdr:array<f32>;
 @group(0) @binding(2) var<storage,read> lut:array<f32>;
@@ -3163,7 +3179,7 @@ fn main(@builtin(global_invocation_id) g:vec3<u32>){
   let o=g.y*t.W+g.x; let x=f32(g.x); let y=f32(g.y);
   var gain=t.G;
   if(t.useGain==1u){ let q=clamp(length(vec2<f32>(x-t.scx,y-t.scy))*t.ibw-0.5,0.0,f32(t.glN)); let b=u32(q); let u=q-f32(b); gain*=gl[b]*(1.0-u)+gl[min(t.glN,b+1u)]*u; }
-  let c=(vec3<f32>(hdr[o*3u],hdr[o*3u+1u],hdr[o*3u+2u])-vec3<f32>(t.sky))*gain;
+  let c=(vec3<f32>(hdr[o*3u],hdr[o*3u+1u],hdr[o*3u+2u])-vec3<f32>(t.skyR,t.skyG,t.skyB))*gain;
   let Y=0.2126*c.r+0.7152*c.g+0.0722*c.b-t.bp;
   var f=0.0;
   if(Y>0.0){ let tt=sqrt(Y/8.0); if(tt>=1.0){f=lut[4096];} else { let q=tt*4096.0; let i=u32(q); let u=q-f32(i); f=lut[i]*(1.0-u)+lut[i+1u]*u; } }
@@ -3286,11 +3302,11 @@ async function gpuTone(hd){
   for(let i=0;i<=NL;i++){const t=i/NL,y=ymax*t*t;let v=ks>0.001?Math.asinh(ks*y)/as:y;lut[i]=Math.pow(clamp(v,0,1),ig)}
   lut[NL+1]=lut[NL];
   const gl=gainLUT(),pr=S.prof,sn=sunC(),M=S.moon,q=M.q||1,ph=(M.phi||0)*Math.PI/180,R=M.r/sc;
-  const ab=new ArrayBuffer(80),u=new Uint32Array(ab),f=new Float32Array(ab);
+  const ab=new ArrayBuffer(96),u=new Uint32Array(ab),f=new Float32Array(ab);
   u[0]=w;u[1]=h;u[2]=gl?gl.length-1:0;u[3]=$('#black').checked?1:0;
   f[4]=Math.pow(2,p.ev);f[5]=p.bp;f[6]=p.sat;f[7]=pr?1/pr.bw:0;
-  f[8]=sn.x/sc;f[9]=sn.y/sc;f[10]=M.cx/sc;f[11]=M.cy/sc;f[12]=R;f[13]=R-1/sc;f[14]=Math.cos(ph);f[15]=Math.sin(ph);f[16]=1/q;u[17]=gl?1:0;f[18]=skyY();
-  const ub=dev.createBuffer({size:80,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});dev.queue.writeBuffer(ub,0,ab);
+  f[8]=sn.x/sc;f[9]=sn.y/sc;f[10]=M.cx/sc;f[11]=M.cy/sc;f[12]=R;f[13]=R-1/sc;f[14]=Math.cos(ph);f[15]=Math.sin(ph);f[16]=1/q;u[17]=gl?1:0;{const sk=skyRGB();f[18]=sk[0];f[19]=sk[1];f[20]=sk[2]}
+  const ub=dev.createBuffer({size:96,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});dev.queue.writeBuffer(ub,0,ab);
   const lb=dev.createBuffer({size:lut.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});dev.queue.writeBuffer(lb,0,lut);
   let gb=GPU.dummy;if(gl){gb=dev.createBuffer({size:Math.max(16,gl.byteLength),usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});dev.queue.writeBuffer(gb,0,gl)}
   const ob=dev.createBuffer({size:P*4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
