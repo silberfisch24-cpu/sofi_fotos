@@ -420,8 +420,8 @@ def warp_series(mov, th, tx, ty, k, ccx, ccy, out, cov):
 
 # ---------------------------------------------------------------- Entwicklung
 @njit(parallel=True, cache=True)
-def tone(rgb, G, bp, ks, gam, sat, gl, ibw, scx, scy, cx, cy, R, feather, black, cphi, sphi, iq, out16, sky=0.0):
-    # sky: Himmel (linear, grau) vor der Verstärkung abziehen, wie toneRGB im Tool ab v2.12
+def tone(rgb, G, bp, ks, gam, sat, gl, ibw, scx, scy, cx, cy, R, feather, black, cphi, sphi, iq, out16, sky):
+    # sky: Himmel je Kanal (linear, Länge 3) vor der Verstärkung abziehen, wie toneRGB im Tool ab v2.13
     H, W, _ = rgb.shape
     NL = 4096; ymax = 8.0
     lut = np.empty(NL + 2)
@@ -448,7 +448,7 @@ def tone(rgb, G, bp, ks, gam, sat, gl, ibw, scx, scy, cx, cy, R, feather, black,
                 b = int(q)
                 u = q - b
                 gain *= gl[b] * (1 - u) + gl[min(glN, b + 1)] * u
-            r = (rgb[y, x, 0] - sky) * gain; g = (rgb[y, x, 1] - sky) * gain; bl = (rgb[y, x, 2] - sky) * gain
+            r = (rgb[y, x, 0] - sky[0]) * gain; g = (rgb[y, x, 1] - sky[1]) * gain; bl = (rgb[y, x, 2] - sky[2]) * gain
             Yv = 0.2126 * r + 0.7152 * g + 0.0722 * bl - bp
             f = 0.0
             if Yv > 0:

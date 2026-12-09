@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.4'
+VERSION = '1.5'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)
@@ -173,30 +173,38 @@ def hot_pixels(r):
     """Hot-Pixel vor dem Mitteln, gleiches Kriterium wie hotPixels im Tool, hier direkt auf den vier Bayer-Ebenen
     (in-place in r.raw_image_visible, also vor Farbquerfehler-Korrektur und Demosaicing): Eine Photosite ist defekt,
     wenn sie > 2 × Maximum ihrer 8 gleichfarbigen Nachbarn + 0,2 % des Weißpunkts liegt und keine der drei anderen
-    Photosites ihres 2×2-Blocks so herausgehoben ist (> 1,5 × deren Nachbarmaximum). Ein Stern (Airy-Scheibe bei f/8
-    ≈ 3,4 Photosites) hebt alle Farben an und bleibt. Ersatz: Median der 8 Nachbarn. Rückgabe: Anzahl.
+    Photosites ihres 2×2-Blocks herausgehoben ist (> 1,5 × Median ihrer 8 Nachbarn + 0,2 %). Ein Stern (Airy-Scheibe
+    bei f/8 ≈ 3,4 Photosites) hebt alle Farben an und bleibt. Median statt Maximum (seit 1.5, QA PR 8): Bei einem
+    scharfen Stern (σ ≤ 1,2 Photosites) sind die Nachbarn auf der anderen Seite des Sterns so hell wie die
+    Block-Photosite selbst, gegen das Maximum wäre sie nicht herausgehoben und die Sternspitze würde ersetzt. Ersatz: Median der 8 Nachbarn. Rückgabe: Anzahl.
     Unterschied zum Tool: Dort ist G der Mittelwert beider G-Photosites, hier wird jede G-Ebene einzeln geprüft."""
     a = r.raw_image_visible
     H, W = a.shape[0] & ~1, a.shape[1] & ~1
     blk = np.array(r.black_level_per_channel, np.float64)
     cols = r.raw_colors_visible[:2, :2]
     white = float(r.white_level)
-    planes, nmax = [], []
+    planes, nmax, nbs = [], [], []
     for (i, j) in ((0, 0), (0, 1), (1, 0), (1, 1)):
         pl = np.maximum(a[i:H:2, j:W:2].astype(np.float32) - blk[cols[i, j]], 0)
         pd = np.pad(pl, 1, mode='edge')
         h, w = pl.shape
         nb = np.stack([pd[1 + dy:1 + dy + h, 1 + dx:1 + dx + w] for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx])
-        planes.append(pl); nmax.append(nb.max(0))
+        planes.append(pl); nmax.append(nb.max(0)); nbs.append(pd)
     ab = HOT_ABS * (white - blk.mean())
     n = 0
     for k in range(4):
         hot = (planes[k] > HOT_K * nmax[k] + ab)
-        for k2 in range(4):
-            if k2 != k:
-                hot &= ~(planes[k2] > HOT_KO * nmax[k2] + ab)
         hot[0, :] = hot[-1, :] = False; hot[:, 0] = hot[:, -1] = False  # Rand wie im Tool nicht prüfen
         ys, xs = np.nonzero(hot)
+        if not len(ys):
+            continue
+        keep = np.ones(len(ys), bool)  # nur die (seltenen) Kandidaten gegen den Nachbar-Median der anderen Farben prüfen
+        for k2 in range(4):
+            if k2 != k:
+                pd = nbs[k2]
+                med = np.median(np.stack([pd[1 + ys + dy, 1 + xs + dx] for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx]), 0)
+                keep &= ~(planes[k2][ys, xs] > HOT_KO * med + ab)
+        ys, xs = ys[keep], xs[keep]
         if not len(ys):
             continue
         pl = planes[k]
@@ -1107,10 +1115,22 @@ def compute_profile(hdr, moon, sun, bw, step):
     return sm
 
 
-def sky_level(prof, R, bw):
-    """Himmel = niedrigster Wert des geglätteten Radialprofils ab 2 R (wie computeProfile im Tool ab v2.12)."""
+def sky_rgb(hdr, moon, sun, prof, bw, step):
+    """Himmel je Kanal (wie computeProfile im Tool ab v2.13): Ring mit dem niedrigsten Wert des geglätteten
+    Radialprofils ab 2 R, dort Median von R, G, B über ± 2 Ringe (Mond bis 1,03 R ausgeblendet)."""
+    R = moon['r']
     b2 = min(len(prof) - 1, round(2 * R / bw))
-    return float(np.exp(prof[b2:].min()))
+    bm = b2 + int(np.argmin(prof[b2:]))
+    H, W, _ = hdr.shape
+    cx, cy, _, c, sn, iq = moon_args(moon)
+    ys, xs = np.mgrid[0:H:step, 0:W:step]
+    dx, dy = xs - cx, ys - cy
+    md = np.sqrt((dx * c + dy * sn) ** 2 + ((-dx * sn + dy * c) * iq) ** 2)
+    b = (np.hypot(xs - sun[0], ys - sun[1]) / bw).astype(np.int64)
+    sel = (md >= R * 1.03) & (np.abs(b - bm) <= 2)
+    if not sel.any():
+        return np.zeros(3)
+    return np.median(hdr[ys[sel], xs[sel]], 0).astype(np.float64)
 
 
 def gain_lut(prof, alpha, R, bw, sky=0.0):
@@ -1360,13 +1380,13 @@ def main():
             + (f', Detail {filt["detail"]:g}' if filt['art'] == 'hochpass' else '') + f'): {time.time() - t_f:.1f} s')
     prot['koronaFilter'] = filt
     prof = compute_profile(dev, moon, sun, bw, max(1, int(round(F / 2))))
-    sky = p.get('himmel', 0.0) * sky_level(prof, moon['r'], bw)  # ältere JSON ohne „himmel“: kein Abzug
-    gl = gain_lut(prof, p['alpha'], moon['r'], bw, sky)
+    sky = p.get('himmel', 0.0) * sky_rgb(dev, moon, sun, prof, bw, max(1, int(round(F / 2))))  # ältere JSON ohne „himmel“: kein Abzug
+    gl = gain_lut(prof, p['alpha'], moon['r'], bw, float(0.2126 * sky[0] + 0.7152 * sky[1] + 0.0722 * sky[2]))
     out16 = np.empty((H, W, 3), np.uint16)
     cx, cy, R, c, sn, iq = moon_args(moon)
     K.tone(dev, 2.0 ** p['ev'], p['bp'], p['ks'], p['gam'], p['sat'], gl, 1 / bw, sun[0], sun[1], cx, cy, R, a.mondkante,
            black, c, sn, iq, out16, sky)
-    prot['himmel'] = sky
+    prot['himmel'] = [float(v) for v in sky]
 
     info = {'skript': f'finsternis_voll.py {VERSION}', 'aufloesung': [W, H], 'faktor': F, 'mond': {k: moon[k] for k in ('cx', 'cy', 'r', 'q', 'phi')},
             'sonnenmitte': sun, 'serienGemittelt': [d['name'] for d in done], 'mittelung': comb_mode, 'koronaFilter': filt, 'tool': {k: J.get(k) for k in ('version', 'parameter', 'farbe')}}

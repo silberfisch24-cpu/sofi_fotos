@@ -55,7 +55,7 @@ Belichtungsdaten, Ausrichtung, Mondfit (Abplattung 1,7 %) und Serien-Kombination
 6. **Serien-Modus**: jede weitere Serie wird einzeln fusioniert, an der Korona mit Drehung
    und Versatz auf die bearbeitete Serie registriert und in Zone B gemittelt (Mittel oder Median).
    Serien mit Streulicht am Rand (Diamantring) werden automatisch ausgelassen.
-7. **Entwicklung**: Belichtung, Schwarzpunkt, asinh-Kompression, Gamma, Sättigung,
+7. **Entwicklung**: Belichtung, Himmel abziehen, Schwarzpunkt, asinh-Kompression, Gamma, Sättigung,
    radiale Angleichung um die Sonnenmitte (Stärke `alpha`), optional schwarze Mondscheibe.
 8. **Export**: PNG, 16-Bit-TIFF, 32-Bit-Float-TIFF (linear) und JSON mit allen Parametern.
    Das JSON steckt auch im TIFF-Tag `ImageDescription` bzw. im PNG-`tEXt` „Description“.
@@ -116,6 +116,7 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
 | `sonnenmitte` | Versatz der Sonnen- zur Mondmitte (Arbeitspixel) |
 | `referenzbild` | Index des Referenzbilds (nach Belichtung sortiert) |
 | `parameter` | `lo`, `hi`, `k`, `d0`, `d1`, `ev`, `bp`, `ks`, `gam`, `alpha`, `sat` … |
+| `parameter.himmel` | Himmel abziehen (0…1,5; Tool-Standard 1 ab v2.12). Himmel = Median je Kanal im dunkelsten Profilring ab 2 R, vor dem Radialausgleich abgezogen. Fehlt der Wert (JSON vor v2.12), zieht das Skript nichts ab. |
 | `bilder[]` | je Bild: `datei`, `t`, `evc`, `belichtungGemessen`, `zoneA`, `zoneB`, `dx`, `dy` |
 | `serien[]` | je Serie: `dateien`, `verwendet`, `drehungGrad`, `versatz`, `helligkeit`, `mond`, `farbversatz` |
 | `parameter.filterArt` … | Korona-Filter: `filterArt` (`aus`, `nrgf`, `fnrgf`, `hochpass`), `filterStaerke`, `filterOrdnung` (FNRGF), `filterDetail` (Hochpass) |
