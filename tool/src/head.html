@@ -73,6 +73,12 @@ details.pn[open]>summary::after{content:"▾"}
 .sl .unit{grid-area:u;color:var(--muted);font-size:10.5px;white-space:nowrap}
 .drag{position:absolute;width:7px;cursor:col-resize;z-index:20}.drag:hover,.drag:active{background:#4a4a4a}
 #dragL{left:calc(var(--lw,250px) - 4px)}#dragR{right:calc(var(--rw,310px) - 4px)}body.nopanel .drag{display:none}
+#helpdlg{width:min(980px,94vw);max-height:90vh;padding:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px}
+#helpdlg::backdrop{background:#000a}#helpdlg .hd{display:flex;align-items:center;justify-content:space-between;padding:8px 14px;border-bottom:1px solid var(--line)}
+#helpdlg h2{margin:0;font-size:15px}#helptoc{display:flex;flex-wrap:wrap;gap:4px 12px;padding:6px 14px;border-bottom:1px solid var(--line)}#helptoc a{color:var(--accent)}
+#helpdlg .hb{overflow:auto;max-height:calc(90vh - 90px);padding:4px 14px 14px;line-height:1.45}#helpdlg h3{font-size:13px;margin:14px 0 4px;color:#fff}
+#helpdlg dl{display:grid;grid-template-columns:170px 1fr;gap:3px 12px;margin:0}#helpdlg dt{color:#ccc;font-weight:600}#helpdlg dd{margin:0}
+#helpdlg table{border-collapse:collapse;width:100%;table-layout:fixed;margin-bottom:6px;font-size:11.5px}#helpdlg th,#helpdlg td{white-space:normal;border-bottom:1px solid var(--line);padding:3px 6px;text-align:left;vertical-align:top}#helpdlg td.n{white-space:nowrap;font-variant-numeric:tabular-nums}
 .hstat{display:flex;align-items:center;gap:6px;min-width:0;color:var(--muted);white-space:nowrap}#htext{overflow:hidden;text-overflow:ellipsis;max-width:36vw}#hprog{width:90px;height:8px}
 .sl input[type=range]{grid-area:r;width:100%;height:14px;margin:0;accent-color:#bbb}
 .hint{color:var(--muted);font-size:11px;margin:4px 0;white-space:normal}
@@ -116,6 +122,7 @@ a.dl{color:var(--accent)}
     <label><input type="checkbox" id="guides" checked> Hilfslinien</label>
     <label title="Fusion und Entwicklung auf der Grafikkarte rechnen (WebGPU)"><input type="checkbox" id="usegpu" checked> <span class="badge" id="gpuinfo">…</span></label>
     <label title="Erklärtexte in den Bedienfeldern einblenden"><input type="checkbox" id="helpt"> Hilfe</label>
+    <button class="btn" id="helpopen" title="Ausführliches Handbuch: alle Funktionen, Ansichten und Regler">Handbuch</button>
     <button class="btn ic" id="togglepanel" title="Seitenleisten ein- und ausblenden (Taste Tab)" aria-label="Seitenleisten ein- und ausblenden">▤</button>
     <span class="hstat"><progress id="hprog" max="1" hidden></progress><span id="htext"></span></span>
     <span class="spin" id="busy" hidden></span>
@@ -201,3 +208,72 @@ a.dl{color:var(--accent)}
     </div></details>
   </aside>
 </div>
+<dialog id="helpdlg" aria-labelledby="helph">
+  <div class="hd"><h2 id="helph">Handbuch Finsternis-Fusion</h2><button class="btn ic" id="helpclose" aria-label="Schließen" title="Schließen (Esc)">✕</button></div>
+  <nav id="helptoc"><a href="#h-ablauf">Ablauf</a><a href="#h-ansichten">Ansichten</a><a href="#h-links">Linke Leiste</a><a href="#h-tabelle">Bildtabelle</a><a href="#h-rechts">Rechte Leiste</a><a href="#h-param">Alle Regler</a><a href="#h-export">Export</a><a href="#h-tasten">Bedienung</a><a href="#h-grenzen">Grenzen</a></nav>
+  <div class="hb">
+  <h3 id="h-ablauf">Ablauf</h3>
+  <ol>
+    <li><b>Öffnen</b> (oder Dateien ins Bild ziehen): eine Belichtungsreihe (5–7 RAW) oder mehrere Serien auf einmal. RAW wird linear, ohne Weißabgleich in halber Sensorgröße gelesen.</li>
+    <li>Das Tool <b>richtet</b> die Bilder subpixelgenau aus, <b>misst die Belichtungsstufen</b>, <b>findet den Mond</b> (Kante, Ellipse) und <b>fusioniert</b> zu einem linearen HDR-Bild.</li>
+    <li><b>Entwicklung</b> (rechts oben) macht daraus das sichtbare Bild: Belichtung, Himmel, Radialausgleich, Kompression. Sie rechnet live, die Fusion bleibt unverändert.</li>
+    <li>Optional: <b>Serien berechnen</b> und kombinieren (Rauschen der Korona sinkt mit √Anzahl), <b>Korona-Filter</b> für Strukturen.</li>
+    <li><b>Export</b> in Arbeitsauflösung; das JSON führt das Skript <code>vollaufloesung</code> in voller Auflösung aus.</li>
+  </ol>
+  <h3 id="h-ansichten">Ansichten (Kopfzeile)</h3>
+  <dl>
+    <dt>Ergebnis</dt><dd>Fusion mit Entwicklung.</dd>
+    <dt>Zonen</dt><dd>Färbt jedes Pixel nach dem Bild, das am stärksten beiträgt (Farbe wie in der Bildtabelle). Zeigt, wo kurze und lange Belichtungen wirken und wo Übergänge liegen.</dd>
+    <dt>Einzelbild</dt><dd>Das in der Tabelle unter „Ansicht“ gewählte Bild, auf die Referenz skaliert und gleich entwickelt.</dd>
+    <dt>Ausrichtung</dt><dd>Rot = Referenzbild, Cyan = gewähltes Bild (Graustufen). Deckungsgleich ergibt Grau; Farbsäume zeigen Versatz.</dd>
+    <dt>Zoom, Hilfslinien</dt><dd>Einpassen/100 %/200 %. Hilfslinien: Mondrand, Zonengrenzen, Sonnenmitte.</dd>
+    <dt>GPU</dt><dd>Fusion und Entwicklung per WebGPU; aus = Prozessor (gleiches Ergebnis, langsamer). Das Feld zeigt die erkannte Grafikkarte.</dd>
+    <dt>Hilfe</dt><dd>Blendet kurze Erklärtexte in den Bedienfeldern ein. ▤ (Taste Tab) blendet die Leisten aus.</dd>
+    <dt>Status</dt><dd>Laufende Rechnung mit Fortschrittsbalken; Einzelheiten im Info-Feld.</dd>
+  </dl>
+  <h3 id="h-links">Linke Leiste</h3>
+  <dl>
+    <dt>Arbeitsauflösung</dt><dd>Breite, in der das Tool rechnet (1000 px … RAW halbe Größe, Standard 1400). Größer = feiner, aber langsamer; Parameter sind auflösungsunabhängig (Längen in Mondradien R).</dd>
+    <dt>Bilder je Serie</dt><dd>Standard 7 (1–20). Mehrere gewählte Dateien werden nach Namen sortiert und in Gruppen dieser Größe geteilt.</dd>
+    <dt>Kurve TIFF/JPEG</dt><dd>Tonkurve von Nicht-RAW-Dateien, damit sie linearisiert werden. „automatisch“ liest sie aus der Datei.</dd>
+    <dt>Demo / Demo ×3</dt><dd>Künstliche Reihe mit bekannter Wahrheit (×3: drei Serien, eine mit Diamantring).</dd>
+    <dt>Serien</dt><dd>Liste mit Haken „verwenden“. <b>Serien berechnen</b> fusioniert jede Serie, richtet sie an der inneren Korona (1,25–2,5 R) nach Drehung und Versatz aus und erkennt Streulicht. <b>kombinieren</b>: Mittelwert (bestes Rauschen) oder Median (robust gegen Ausreißer), nur in Zone B.</dd>
+    <dt>Historie</dt><dd>Jeder Schritt mit Vorschau beim Überfahren; Klick stellt ihn wieder her. Zurück/Vor (Strg+Z / Strg+Umschalt+Z), Leeren.</dd>
+    <dt>Info</dt><dd>Bildzahl, Größen, Rechner, Zeiten, Hot-Pixel, Mond (Mitte, Radius), Randgüte, Abplattung, Weißabgleich, letzte Meldung.</dd>
+  </dl>
+  <h3 id="h-tabelle">Bildtabelle (unten)</h3>
+  <dl>
+    <dt>Zeit, EV±</dt><dd>Belichtungszeit aus EXIF (oder Dateiname) und eine Korrektur in EV, falls EXIF falsch ist.</dd>
+    <dt>rel. EV, Mess-Δ</dt><dd>Belichtung relativ zur Referenz; gemessene Abweichung gegen EXIF (typisch &lt; 0,05 EV; größer = Verschluss ungenau oder Fehler).</dd>
+    <dt>Δt</dt><dd>Zeitabstand zum Referenzbild.</dd>
+    <dt>Zone A / Zone B</dt><dd>Welche Bilder innen (Rand, Protuberanzen) bzw. außen (Korona) mitwirken. Standard: A = kürzere Hälfte, B = alle. Sind alle Bilder in A und B, gibt es keinen Zonenübergang.</dd>
+    <dt>dx, dy</dt><dd>Gefundener Versatz zur Referenz in Pixeln.</dd>
+    <dt>Ref., Ansicht</dt><dd>Referenzbild (Ausrichtung, Mond) und das in „Einzelbild“/„Ausrichtung“ gezeigte Bild. ✕ entfernt ein Bild.</dd>
+  </dl>
+  <h3 id="h-rechts">Rechte Leiste</h3>
+  <dl>
+    <dt>Auto-Belichtung</dt><dd>Setzt die Belichtung so, dass die Korona zwischen 1,15 und 2 R im Median auf 0,12 (linear) liegt.</dd>
+    <dt>Mond schwarz</dt><dd>Maskiert die Mondscheibe mit weicher 1-px-Kante.</dd>
+    <dt>Korona-Filter</dt><dd><b>NRGF</b>: jeder Ring um die Sonne auf gleiche Helligkeit und Streuung, ganze Korona gleich hell. <b>FNRGF</b>: zusätzlich winkelabhängig (Fourier-Ordnung), hebt Strahlen hervor. <b>Hochpass</b> (MGN-artig): feine Strukturen auf örtlichen Kontrast normiert. Arbeitet auf ln Y, Farbe bleibt.</dd>
+    <dt>EV aus Bilddaten messen</dt><dd>Belichtungsstufen aus überlappenden, unübersteuerten Pixeln statt nur EXIF. Empfohlen an.</dd>
+    <dt>Weißabgleich</dt><dd>Tageslicht (Standard, Kamera-Prematrix), wie Referenzbild (dessen Kamera-WB für alle) oder pro Bild.</dd>
+    <dt>Mond suchen, Mitte anklicken</dt><dd>Kantenfit (Strahlen mit Gradient, robuster Ellipsenfit); bei Fehlschlag Mitte anklicken und erneut suchen.</dd>
+    <dt>Objektivprofil, Farbversatz</dt><dd>Vignettierung und Farbquerfehler aus Lensfun oder einer Adobe-LCP-Datei (mit den Bildern hineinziehen). Farbversatz misst Rot/Blau gegen Grün am Mondrand (atmosphärische Dispersion) und korrigiert ihn. Wirkt beim Dekodieren (Serie wird neu gelesen).</dd>
+    <dt>Abplattung zulassen</dt><dd>Ellipse statt Kreis; die Refraktion staucht den Mond bei 6° Höhe um ≈ 1,9 %.</dd>
+    <dt>Ausrichten, Bereich</dt><dd>Neu ausrichten über das ganze Bild oder nur den Ring am Mondrand; Zurücksetzen = Versatz 0.</dd>
+  </dl>
+  <h3 id="h-param">Alle Regler</h3>
+  <p>Jeder Regler hat ein Zahlenfeld (Eingabe mit Enter). Die Schrittweite ist so fein, dass ein Schritt das Ergebnis gerade messbar ändert. Doppelklick auf den Namen setzt den Standard. Tabelle aus dem Programm erzeugt, Werte also immer aktuell.</p>
+  <div id="help-params"></div>
+  <h3 id="h-export">Export</h3>
+  <dl>
+    <dt>PNG, TIFF 16</dt><dd>Entwickeltes Ergebnis in Arbeitsauflösung (8 bzw. 16 Bit, sRGB).</dd>
+    <dt>TIFF 32 lin.</dt><dd>Lineare HDR-Fusion als 32-Bit-Gleitkomma, vor Entwicklung und Filter, zur Weiterbearbeitung.</dd>
+    <dt>JSON</dt><dd>Alle Einstellungen, Info und Historie; steckt auch in jedem Bild (TIFF-Beschreibung, PNG-Textfeld). Eingabe für <code>vollaufloesung/finsternis_voll.py</code>.</dd>
+  </dl>
+  <h3 id="h-tasten">Bedienung</h3>
+  <p>Tab: Leisten aus/ein · Strg+Z / Strg+Umschalt+Z: Historie · Leistenrand ziehen: Breite, Doppelklick darauf: automatisch · Bedienfeld-Titel: auf-/zuklappen · Esc: Handbuch schließen.</p>
+  <h3 id="h-grenzen">Grenzen</h3>
+  <p>RAW nur über <code>start-tool.bat</code> (lokaler Server), nicht per Doppelklick auf die HTML-Datei. „Himmel abziehen“ nimmt einen gleichmäßigen Himmel an, keinen Verlauf. Hot-Pixel werden nur in RAW gefiltert.</p>
+  </div>
+</dialog>

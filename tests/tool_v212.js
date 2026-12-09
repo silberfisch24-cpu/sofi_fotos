@@ -2,7 +2,7 @@
 //   python scripts/serve.py --kein-browser &   dann   NODE_PATH=$(npm root -g) node tests/tool_v212.js [URL]
 // Prüft: (1) Hot-Pixel-Filter entfernt eine einzelne Photosite, lässt Sterne (alle Kanäle, σ 0,3…1,4 px, auch halb versetzt) stehen,
 // (2) „Himmel abziehen“: konstanter farbiger Himmel unter der Beispielkorona wird schwarz, CPU = GPU,
-// (3) Zahleneingabe in Anzeigeeinheit (%), (4) Serien-Registrierung auf der inneren Korona gegen die
+// (3) Zahleneingabe in Anzeigeeinheit (%), (5) Handbuch: jede Reglerzeile vorhanden und beschrieben, (4) Serien-Registrierung auf der inneren Korona gegen die
 // Wahrheit der Beispieldaten (Serie 2: 0,6°, Versatz 38/−14 px), alter Ring 1,15…4 R zum Vergleich.
 const {chromium}=require('playwright');
 const URL_=process.argv[2]||'http://127.0.0.1:8765/finsternis-fusion.html';
@@ -65,8 +65,11 @@ const URL_=process.argv[2]||'http://127.0.0.1:8765/finsternis-fusion.html';
     }
     REG.D0=1.25;REG.D1=2.5;return out;
   });
-  const r={hot,sky,num,reg};console.log(JSON.stringify(r,null,1));
+  const hilfe=await pg.evaluate(()=>{document.querySelector('#helpopen').click();const d=document.querySelector('#helpdlg');
+    const n=d.querySelectorAll('#help-params tbody tr').length,ohne=[...d.querySelectorAll('#help-params tbody tr td:last-child')].filter(t=>t.textContent.trim().length<10).length;d.close();
+    return {offen:d.open===false&&n>0,zeilen:n,regler:Object.values(SPECS).flat().length,ohneText:ohne}});
+  const r={hot,sky,num,reg,hilfe};console.log(JSON.stringify(r,null,1));
   const ok=hot.n===1&&hot.hotNachher<1200&&hot.sternErhalten&&sky.ecke_1<=1&&sky.ecke_0>sky.ecke_1+2&&sky.ring16R_1>20&&(sky.gpuCpuMax==null||sky.gpuCpuMax<=1)
-    &&Math.abs(num.ev-1.25)<1e-9&&Math.abs(num.lo-0.0055)<1e-9&&Math.abs(num.q-0.988)<1e-9&&reg.neu&&reg.neu.maxFehlerPx<0.5;
+    &&Math.abs(num.ev-1.25)<1e-9&&Math.abs(num.lo-0.0055)<1e-9&&Math.abs(num.q-0.988)<1e-9&&reg.neu&&reg.neu.maxFehlerPx<0.5&&hilfe.zeilen===hilfe.regler&&hilfe.ohneText===0;
   console.log(ok?'OK':'FEHLER');await b.close();process.exit(ok?0:1);
 })();

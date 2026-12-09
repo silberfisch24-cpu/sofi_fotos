@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.13';
+const VERSION='2.14';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -12,6 +12,7 @@ const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',
   side:{},series:[],cur:0,useSeries:false,perSeries:7,combMode:'mean',srcInfo:null,
   p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0,ks:10,gam:1.0,alpha:0.7,himmel:1,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true,filterArt:'aus',filterStaerke:1,filterOrdnung:8,filterDetail:2}};
 window.__S=S;
+const DEFP=JSON.parse(JSON.stringify(S.p));/* Standardwerte für das Handbuch */
 
 /* ---------- Metadaten und Belichtung ---------- */
 function exifExps(fr=S.frames){
@@ -1994,6 +1995,55 @@ function buildSliders(){
     }
   }
 }
+/* ---------- Handbuch ---------- */
+/* Beschreibung je Regler: [Bedeutung, Wirkung und typische Werte]. Standard, Bereich und Schritt kommen aus SPECS/DEFP. */
+const HELPP={
+ ev:['Helligkeit der Entwicklung in Blendenstufen.','+1 EV verdoppelt. Auto-Belichtung setzt die innere Korona auf 0,12 linear; danach meist ±1 EV.'],
+ himmel:['Anteil des gemessenen Himmels (je Kanal, dunkelster Profilring ab 2 R), der vor dem Radialausgleich abgezogen wird.','1 = Hintergrund schwarz. 0 = wie bis v2.11 (grauer Hintergrund). > 1 schneidet schwache äußere Korona ab.'],
+ alpha:['Radialausgleich: hebt die Korona abhängig vom Abstand zur Sonne an (Bezug 1,25 R).','0 = natürlicher Abfall (außen sehr dunkel), 1 = Profil ganz flach. 0,5–0,9 typisch. Begrenzt auf ×300 und auf die Himmelshelligkeit.'],
+ ks:['Stärke der asinh-Kompression (Lichter weich, Schatten angehoben).','Größer = mehr Dynamik sichtbar, flacher. 5–50 typisch; 0,1 ≈ linear.'],
+ gam:['Gamma nach der Kompression.','> 1 hellt Schatten auf, < 1 dunkelt sie ab (kann schwache Korona schwarz drücken).'],
+ bp:['Schwarzpunkt nach dem Radialausgleich, in linearen Einheiten.','Schneidet alles darunter ab. Mit „Himmel abziehen“ meist 0–0,01; große Werte machen den Übergang zum Hintergrund hart.'],
+ sat:['Farbsättigung.','1 = gemessene Farbe, 0 = grau. Korona ist fast weiß, Protuberanzen rot.'],
+ filterStaerke:['Anteil des Korona-Filters.','0 = aus, 1 = voll. NRGF/FNRGF wirken stark, 0,2–0,5 oft natürlicher.'],
+ filterOrdnung:['FNRGF: höchste Fourier-Ordnung der Winkelabhängigkeit.','Größer = feinere Strahlen angepasst und hervorgehoben, aber mehr Rauschen. 6–10 typisch.'],
+ filterDetail:['Hochpass: Verstärkung der feinen Bänder (σ = 0,015–0,25 R).','1 = unverändert, 2 = doppelt. Mehr hebt Rauschen in der inneren Korona.'],
+ lo:['Schwarzschwelle: Pixel eines Bildes darunter zählen kaum (Rauschen).','Höher = kurze Belichtungen tragen außen weniger bei. 0,2–1 % typisch.'],
+ hi:['Sättigungsgrenze, gemessen am größten Rohkanal.','Darüber zählt ein Bild nicht mehr (Weichblende 15 Prozentpunkte darunter). 90–95 %; zu hoch = Farbsäume an hellen Rändern.'],
+ k:['Gewicht langer Belichtungen ∝ (t/t_max)^k.','1 = optimal bei Photonenrauschen. 0 = alle gleich (mehr Rauschen), 2 = lange stärker.'],
+ d0:['Beginn des Übergangs Zone A → B, Abstand vom Mondrand in R.','Innerhalb nur A-Bilder (scharfer Rand, Protuberanzen). Wirkt nur, wenn A und B verschieden sind.'],
+ d1:['Ende des Übergangs Zone A → B in R.','Außerhalb nur B-Bilder. Breiterer Übergang = weicher; mit Serien beginnt dort auch die Mittelung.'],
+ cx:['Mondmitte x (Arbeitspixel).','Von der Mondsuche gesetzt; von Hand nur bei Fehlschlag.'],cy:['Mondmitte y (Arbeitspixel).','Wie Mitte x.'],
+ r:['Mondradius (Arbeitspixel), Einheit aller „R“-Angaben.','Von der Mondsuche.'],
+ q:['Abplattung der Mondellipse (1 − kleine/große Achse).','≈ 1,9 % bei 6° Höhe durch Refraktion; 0 bei Sonne hoch.'],
+ phi:['Winkel der großen Achse der Ellipse.','Nahe 0° (waagerecht), da die Refraktion senkrecht staucht.'],
+ sdx:['Sonnenmitte gegen Mondmitte, x.','Mittelpunkt für Radialausgleich, Profil und Filter. Mond und Sonne sind während der Totalität bis einige Prozent von R versetzt.'],
+ sdy:['Sonnenmitte gegen Mondmitte, y.','Wie Δx.'],
+ search:['Suchradius der Ausrichtung in Arbeitspixeln.','Muss größer sein als die Drift zwischen den Bildern (ohne Nachführung ≈ 6,6 px/s in voller Auflösung).'],
+};
+function buildHelp(){
+  const host=$('#help-params');if(!host)return;
+  const T={tone:'Entwicklung',filter:'Korona-Filter',merge:'Fusion',moon:'Mond',align:'Ausrichtung'};
+  const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  let h='';
+  for(const g of Object.keys(T)){
+    h+=`<table><colgroup><col style="width:120px"><col style="width:90px"><col style="width:120px"><col style="width:70px"><col></colgroup><thead><tr><th colspan="5">${T[g]}</th></tr><tr><th>Regler</th><th>Standard</th><th>Bereich</th><th>Schritt</th><th>Bedeutung · Wirkung</th></tr></thead><tbody>`;
+    for(const sp of SPECS[g]){
+      const o=sp.o||0,m=sp.m||1,dec=Math.max(0,Math.ceil(-Math.log10(sp.fs)-1e-9)),u=sp.u?' '+sp.u:'',f=v=>(o+m*v).toFixed(dec);
+      const a=f(sp.min),b=f(sp.max),def=sp.geo?'automatisch':sp.sun?'0'+u:f(DEFP[sp.k])+u,d=HELPP[sp.k]||['',''];
+      h+=`<tr><td>${esc(sp.l)}</td><td class="n">${def}</td><td class="n">${Math.min(+a,+b)} … ${Math.max(+a,+b)}${u}${sp.log?' (log.)':''}</td><td class="n">${sp.fs}${u}</td><td>${esc(d[0])} ${esc(d[1])}</td></tr>`;
+    }
+    h+='</tbody></table>';
+  }
+  host.innerHTML=h;
+}
+function initHelp(){
+  const dlg=$('#helpdlg');if(!dlg)return;
+  $('#helpopen').addEventListener('click',()=>{buildHelp();dlg.showModal()});
+  $('#helpclose').addEventListener('click',()=>dlg.close());
+  dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.close()});
+  $('#helptoc').addEventListener('click',e=>{const a=e.target.closest('a');if(!a)return;e.preventDefault();const t=dlg.querySelector(a.getAttribute('href'));if(t)t.scrollIntoView({block:'start'})});
+}
 function syncSliders(){for(const k in sliders)sliders[k].sync()}
 function setupGeoSliders(){
   const lim=Math.max(5,Math.round(S.moon.r*0.15));
@@ -2314,7 +2364,7 @@ function renderHist(){
   $('#togglepanel').addEventListener('click',tp);
   addEventListener('keydown',e=>{if(e.key==='Tab'&&!e.shiftKey&&(document.activeElement===document.body||document.activeElement===null)){e.preventDefault();tp()}});
 }
-initDrag();buildSliders();
+initDrag();buildSliders();initHelp();
 window.__api={makeDemo,loadFiles,pipeline,render,request,computeSeries,loadSeriesInteractive,paramsJSON,withLib,decodeRaw,writeTIFF};
 makeDemo(1);
 
