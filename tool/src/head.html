@@ -23,7 +23,8 @@ h1{margin:0 4px 0 2px;font-size:12.5px;font-weight:650;color:#eee;white-space:no
 #info dl{display:grid;grid-template-columns:78px minmax(0,1fr);gap:1px 6px;margin:0}
 #info dt{color:var(--muted)}
 #info dd{margin:0;overflow:hidden;text-overflow:ellipsis;color:#cfcfcf}
-#info dd.msg{white-space:normal;max-height:4.2em;overflow:auto}
+#info dd.msg{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#histo{width:100%;height:64px;display:block;background:#161616;border:1px solid var(--line);border-radius:3px}#histinfo{font-size:10.5px;color:var(--muted);margin:2px 0 4px}#histinfo.warn{color:var(--warn)}
 #status.warn{color:var(--warn)}
 button,select,input,textarea{font:inherit;color:inherit}
 button.btn{border:1px solid var(--line);background:var(--field);padding:3px 8px;border-radius:4px;cursor:pointer;color:var(--ink)}
@@ -173,6 +174,7 @@ a.dl{color:var(--accent)}
   </div></details>
   <aside id="panel" class="side">
     <details class="pn" data-k="entwicklung" open><summary>Entwicklung</summary><div class="pb">
+      <canvas id="histo" width="256" height="64" aria-label="Histogramm"></canvas><div id="histinfo"></div>
       <div class="row"><button class="btn" id="autoev">Auto-Belichtung</button><label title="Mondscheibe schwarz maskieren"><input type="checkbox" id="black" checked> Mond schwarz</label></div>
       <div id="sl-tone"></div>
       <div class="kv"><label for="filterart" title="Strukturfilter für die Korona, auf der linearen Fusion vor der Entwicklung, Ringe um die Sonnenmitte">Korona-Filter</label><select id="filterart"><option value="aus" selected>aus</option><option value="nrgf">NRGF</option><option value="fnrgf">FNRGF</option><option value="hochpass">Hochpass (Druckmüller)</option></select></div>

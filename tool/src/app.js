@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.14';
+const VERSION='2.15';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -1529,6 +1529,7 @@ function render(pre){
   }
   if(cv.width!==hd.w||cv.height!==hd.h){cv.width=hd.w;cv.height=hd.h}
   cv.getContext('2d').putImageData(new ImageData(rgba,hd.w,hd.h),0,0);
+  drawHist(rgba,hd.w,hd.h,hd.s);
   layoutCanvas();drawOverlay();
   if(v==='result'&&hd.s===1&&!job)histThumb();
 }
@@ -1577,16 +1578,36 @@ async function runJob(){
     const t1=performance.now();
     await renderAsync();
     S.toneMs=Math.round(performance.now()-t1);
-    $('#busy').hidden=!S.busy;
+    $('#busy').hidden=!S.busy;if(!S.busy)headIdle();
     $('#status').classList.remove('warn');
-    if(!S.busy){$('#status').textContent=S.msg||'Bereit.';updateInfo()}
+    if(!S.busy){$('#status').textContent=$('#status').title=S.msg||'Bereit.';updateInfo()}
   }catch(e){console.error(e);status('Fehler: '+e.message,false);$('#status').classList.add('warn')}
   finally{running=false}
   if(job&&!sched){sched=true;requestAnimationFrame(runJob)}
 }
 /* Meldung im Info-Feld; während einer Rechnung zusätzlich in der Kopfzeile, mit Fortschrittsbalken (frac 0…1, sonst unbestimmt) */
+/* Histogramm der angezeigten 8-Bit-Werte je Kanal (R, G, B), Anzahl logarithmisch, ohne Mondscheibe (bis 1,02 R).
+   Darunter der Anteil der Pixel mit Helligkeit 0 (Schwarz geklippt) und mit einem Kanal bei 255 (Weiß geklippt). */
+function drawHist(rgba,w,h,sc){
+  const c=$('#histo');if(!c)return;
+  const H=[new Float64Array(256),new Float64Array(256),new Float64Array(256)],md=moonMetric(sc),R=S.moon.r/sc*1.02;
+  let n=0,lo=0,hi=0;
+  for(let y=0;y<h;y+=2)for(let x=0;x<w;x+=2){
+    if(S.moon.ok&&md(x,y)<R)continue;
+    const q=(y*w+x)*4,r=rgba[q],g=rgba[q+1],b=rgba[q+2];H[0][r]++;H[1][g]++;H[2][b]++;n++;
+    if(r===0&&g===0&&b===0)lo++;if(r===255||g===255||b===255)hi++;
+  }
+  const W=c.width,Hh=c.height,ctx=c.getContext('2d');ctx.clearRect(0,0,W,Hh);if(!n)return;
+  let mx=1;for(const a of H)for(let i=1;i<255;i++)mx=Math.max(mx,a[i]);const lm=Math.log1p(mx);
+  ctx.globalCompositeOperation='lighter';
+  ['#c0392b','#27ae60','#2e6fd8'].forEach((col,k)=>{ctx.fillStyle=col;for(let i=0;i<256;i++){const v=Math.min(1,Math.log1p(H[k][i])/lm)*Hh;ctx.fillRect(i*W/256,Hh-v,W/256+0.5,v)}});
+  ctx.globalCompositeOperation='source-over';
+  const pc=v=>(100*v/n).toFixed(v/n<0.001?2:1);
+  $('#histinfo').textContent=`Schwarz ${pc(lo)} % · Weiß ${pc(hi)} %`;
+  $('#histinfo').classList.toggle('warn',hi/n>0.005);
+}
 function status(m,busy,frac){
-  $('#status').textContent=m;$('#busy').hidden=!busy;
+  $('#status').textContent=m;$('#status').title=m;$('#busy').hidden=!busy;
   const t=$('#htext'),pg=$('#hprog');if(!t)return;
   t.textContent=busy?m:'';t.title=busy?m:'';pg.hidden=!busy;
   if(busy){if(frac==null)pg.removeAttribute('value');else pg.value=clamp(frac,0,1)}
@@ -1605,7 +1626,9 @@ function updateInfo(){
   set('ser',ns>1?(S.useSeries?`${1+used} von ${ns} kombiniert (${S.combMode==='median'?'Median':'Mittelwert'})`:`${ns} Serien, nicht kombiniert`):'–');
   set('wb',!S.color?'–':(S.frames.some(f=>f.color)?{ref:'wie Referenzbild',day:'Tageslicht',each:'pro Bild'}[S.p.wbMode]:'keine RAW-Farbdaten'));
 }
-function setBusy(b){S.busy=b;document.querySelectorAll('aside button, #ftable button').forEach(x=>x.disabled=b);$('#busy').hidden=!b}
+function setBusy(b){S.busy=b;document.querySelectorAll('aside button, #ftable button').forEach(x=>x.disabled=b);$('#busy').hidden=!b;if(!b)headIdle()}
+/* Kopfzeile leeren, sobald nichts mehr rechnet (bis v2.14 blieb die letzte Meldung mit Balken stehen) */
+function headIdle(){const t=$('#htext'),pg=$('#hprog');if(t){t.textContent='';t.title='';pg.hidden=true}}
 async function pipeline(){
   S.pipe=true;
   try{
@@ -2016,7 +2039,7 @@ const HELPP={
  cx:['Mondmitte x (Arbeitspixel).','Von der Mondsuche gesetzt; von Hand nur bei Fehlschlag.'],cy:['Mondmitte y (Arbeitspixel).','Wie Mitte x.'],
  r:['Mondradius (Arbeitspixel), Einheit aller „R“-Angaben.','Von der Mondsuche.'],
  q:['Abplattung der Mondellipse (1 − kleine/große Achse).','≈ 1,9 % bei 6° Höhe durch Refraktion; 0 bei Sonne hoch.'],
- phi:['Winkel der großen Achse der Ellipse.','Nahe 0° (waagerecht), da die Refraktion senkrecht staucht.'],
+ phi:['Winkel der großen Achse der Ellipse.','Bei waagerecht ausgerichteter Kamera nahe 0°, da die Refraktion senkrecht staucht.'],
  sdx:['Sonnenmitte gegen Mondmitte, x.','Mittelpunkt für Radialausgleich, Profil und Filter. Mond und Sonne sind während der Totalität bis einige Prozent von R versetzt.'],
  sdy:['Sonnenmitte gegen Mondmitte, y.','Wie Δx.'],
  search:['Suchradius der Ausrichtung in Arbeitspixeln.','Muss größer sein als die Drift zwischen den Bildern (ohne Nachführung ≈ 6,6 px/s in voller Auflösung).'],
