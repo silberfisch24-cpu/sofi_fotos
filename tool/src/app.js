@@ -4,13 +4,14 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.15';
+const VERSION='2.16';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
   moon:{cx:0,cy:0,r:100,q:1,phi:0,ok:false,src:''},sun:{dx:0,dy:0},hdr:null,prof:null,needAuto:false,msg:'',color:null,calib:null,
   side:{},series:[],cur:0,useSeries:false,perSeries:7,combMode:'mean',srcInfo:null,
-  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0,ks:10,gam:1.0,alpha:0.7,himmel:1,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true,filterArt:'aus',filterStaerke:1,filterOrdnung:8,filterDetail:2}};
+  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0.009,ks:4.5,gam:0.8,alpha:0.4,himmel:0.6,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true,filterArt:'fnrgf',filterStaerke:0.55,filterOrdnung:12,filterDetail:2,protSchutz:true}};
+/* Entwicklungs-Standard ab v2.16 = Christians Einstellung vom 10.12.2026 (Serie 9380–9386); EV setzt beim Laden die Auto-Belichtung. */
 window.__S=S;
 const DEFP=JSON.parse(JSON.stringify(S.p));/* Standardwerte für das Handbuch */
 
@@ -587,15 +588,37 @@ function kfHochpass(L,V,rr,w,h,R,detail){
   return acc;
 }
 /* Filter-Einstellungen aus den flachen Reglerwerten S.p.filterArt … (so stehen sie auch im JSON unter parameter) */
-const filterParams=()=>({art:S.p.filterArt,staerke:S.p.filterStaerke,ordnung:S.p.filterOrdnung,detail:S.p.filterDetail});
+const filterParams=()=>({art:S.p.filterArt,staerke:S.p.filterStaerke,ordnung:S.p.filterOrdnung,detail:S.p.filterDetail,protSchutz:S.p.protSchutz!==false});
+/* Protuberanzen-Schutz wie prot_maske in korona_filter.py: R/G zwischen 3 und 6 weich 0→1 (Korona ≈ 1,6, Protuberanzen
+   13–27, gemessen an 9380–9386), nur bis 1,3 R (weich ab 1,25 R). Keine Aufweitung (dil 0): aufgeweitet blieb
+   ungefilterte Korona als heller Rand um die Protuberanz stehen. maxSep bleibt für eine Aufweitung > 0 erhalten. */
+const PROT={rg:[3,6],dil:0,rmax:[1.25,1.3]};
+const smooth01=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
+function maxSep(a,w,h,rad){/* Maximum über (2 rad + 1)², getrennt in x und y, außerhalb 0 */
+  if(rad<1)return a;const t=new Float32Array(w*h),o=new Float32Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let m=0;for(let k=Math.max(0,x-rad);k<=Math.min(w-1,x+rad);k++)m=Math.max(m,a[y*w+k]);t[y*w+x]=m}
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let m=0;for(let k=Math.max(0,y-rad);k<=Math.min(h-1,y+rad);k++)m=Math.max(m,t[k*w+x]);o[y*w+x]=m}
+  return o;
+}
+function protMaske(rgb,w,h,R,md){
+  const p=new Float32Array(w*h);
+  for(let i=0;i<w*h;i++){const G=rgb[i*3+1];p[i]=G>0?smooth01((rgb[i*3]/G-PROT.rg[0])/(PROT.rg[1]-PROT.rg[0])):0}
+  const q=maxSep(p,w,h,Math.round(PROT.dil*R));
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;q[i]*=1-smooth01((md(x,y)/R-PROT.rmax[0])/(PROT.rmax[1]-PROT.rmax[0]))}
+  return q;
+}
 /* Filter auf ein HDR-Bild hd ({w,h,s,rgb}) anwenden. Gibt ein neues hd zurück (oder hd selbst, wenn aus). */
 function koronaFilter(hd){
-  const f=filterParams();if(!hd||!['nrgf','fnrgf','hochpass'].includes(f.art)||!(f.staerke>0)||!S.moon.ok)return hd;
+  const f=filterParams();if(!hd||!['nrgf','fnrgf','hochpass'].includes(f.art)||!(f.staerke>0)||!S.moon.ok){S.protMask=null;return hd}
   const t0=performance.now(),w=hd.w,h=hd.h,P=w*h,sc=hd.s,rgb=hd.rgb,R=S.moon.r/sc,sn=sunC(),sx=sn.x/sc,sy=sn.y/sc,md=moonMetric(sc);
   const L=new Float32Array(P),V0=new Uint8Array(P),V=new Uint8Array(P),rr=new Float32Array(P),th=new Float32Array(P),wm=new Float32Array(P);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,o=i*3,Y=0.2126*rgb[o]+0.7152*rgb[o+1]+0.0722*rgb[o+2],d=md(x,y);
     if(Y>0&&isFinite(Y)){V0[i]=1;L[i]=Math.log(Y);if(d>=1.01*R)V[i]=1}
-    rr[i]=Math.hypot(x-sx,y-sy);th[i]=Math.atan2(y-sy,x-sx);const t=clamp((d-R)/(0.01*R),0,1);wm[i]=t*t*(3-2*t)}
+    rr[i]=Math.hypot(x-sx,y-sy);th[i]=Math.atan2(y-sy,x-sx);wm[i]=smooth01((d-0.98*R)/(0.02*R))}
+  /* Einblenden schon ab 0,98 R (unter der schwarzen Mondscheibe): bis v2.15 ab R, der hellste Ring am Rand blieb dann
+     ungefiltert und stand als gelber Saum vor der abgedunkelten Korona. */
+  S.protMask=null;
+  if(f.protSchutz){const pm=protMaske(rgb,w,h,R,md);for(let i=0;i<P;i++)wm[i]*=1-pm[i];S.protMask={w,h,m:pm}}
   let dL;
   if(f.art==='hochpass')dL=kfHochpass(L,V,rr,w,h,R,f.detail);
   else{const r=kfNRGF(L,V,rr,th,w,h,R,f.art==='fnrgf'?Math.max(0,f.ordnung|0):0);if(!r)return hd;
@@ -1512,6 +1535,10 @@ function render(pre){
   const v=S.view;
   if(v==='result'||v==='weights'){
     rgba=pre||resultRGBA();
+    const pm=S.protMask;
+    if(v==='result'&&$('#protshow').checked&&pm&&pm.w===hd.w&&pm.h===hd.h){/* Schutzmaske cyan einblenden */
+      for(let i=0;i<hd.w*hd.h;i++){const a=pm.m[i]*0.7;if(a>0){const q=i*4;rgba[q]*=1-a;rgba[q+1]=rgba[q+1]*(1-a)+255*a;rgba[q+2]=rgba[q+2]*(1-a)+255*a}}
+    }
     if(v==='weights'){
       const pal=S.frames.map(f=>{const c=document.createElement('canvas').getContext('2d');c.fillStyle=f.hue;c.fillRect(0,0,1,1);return c.getImageData(0,0,1,1).data});
       for(let i=0;i<hd.w*hd.h;i++){const q=i*4,g=(rgba[q]+rgba[q+1]+rgba[q+2])/765,c=pal[hd.dom[i]]||pal[0];rgba[q]=c[0]*(0.2+0.8*g);rgba[q+1]=c[1]*(0.2+0.8*g);rgba[q+2]=c[2]*(0.2+0.8*g)}
@@ -2140,6 +2167,8 @@ $('#alignmode').addEventListener('change',e=>{S.p.alignMode=e.target.value});
 $('#zero').addEventListener('click',()=>{S.frames.forEach(f=>{f.dx=0;f.dy=0;f.dirty=true});calibrateExposures();renderTable();request('merge',1)});
 $('#fitmoon').addEventListener('click',async()=>{if(S.busy)return;status('Mond suchen …',true);await tick();fitMoon();setupGeoSliders();$('#alignmsg').textContent='';request('merge',1)});
 $('#ellipse').addEventListener('change',()=>$('#fitmoon').click());
+$('#protschutz').addEventListener('change',e=>{S.p.protSchutz=e.target.checked;if(S.p.filterArt!=='aus')request('filter',1);histWhenIdle('Protuberanzen schützen: '+(e.target.checked?'an':'aus'))});
+$('#protshow').addEventListener('change',()=>request('tone',1));
 $('#filterart').addEventListener('change',e=>{S.p.filterArt=e.target.value;request('filter',1);histWhenIdle('Korona-Filter: '+e.target.selectedOptions[0].textContent)});
 $('#objkorr').addEventListener('change',e=>{S.p.objKorr=e.target.checked;reloadForLens()});
 $('#dispkorr').addEventListener('change',e=>{S.p.dispMessen=e.target.checked;reloadForLens()});
@@ -2299,7 +2328,7 @@ function histRestore(j){
     sn.ser.forEach((u,k)=>{if(S.series[k])S.series[k].use=u});
     S.useSeries=sn.useSeries&&S.series.some(s=>s.res);
     if(sn.fr.length===S.frames.length)S.frames.forEach((f,k)=>{const a=sn.fr[k];if(f.dx!==a[4]||f.dy!==a[5])f.dirty=true;[f.t,f.evc,f.zoneA,f.zoneB,f.dx,f.dy,f.em]=a});
-    $('#black').checked=sn.black;$('#filterart').value=S.p.filterArt;$('#ellipse').checked=sn.ell;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
+    $('#black').checked=sn.black;$('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#ellipse').checked=sn.ell;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
     $('#seruse').checked=S.useSeries;$('#sermode').value=S.combMode;
     syncSliders();setupGeoSliders();renderTable();renderSeries();
     H.i=j;S.msg='Historie: '+e.label;

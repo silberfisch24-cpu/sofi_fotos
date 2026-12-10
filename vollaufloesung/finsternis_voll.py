@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.5'
+VERSION = '1.6'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)
@@ -1364,7 +1364,7 @@ def main():
     import korona_filter as KF
     # Im Tool-JSON flach unter parameter: filterArt, filterStaerke, filterOrdnung, filterDetail
     filt = dict(KF.STANDARD)
-    for k, j in (('art', 'filterArt'), ('staerke', 'filterStaerke'), ('ordnung', 'filterOrdnung'), ('detail', 'filterDetail')):
+    for k, j in (('art', 'filterArt'), ('staerke', 'filterStaerke'), ('ordnung', 'filterOrdnung'), ('detail', 'filterDetail'), ('protSchutz', 'protSchutz')):
         if p.get(j) is not None:
             filt[k] = p[j]
     if a.filter != 'json':
@@ -1377,7 +1377,7 @@ def main():
         dev = KF.korona_filter(hdr, moon, sun, filt, log)
         log(f'  Korona-Filter {filt["art"].upper()} (Stärke {filt["staerke"]:g}'
             + (f', Ordnung {filt["ordnung"]}' if filt['art'] == 'fnrgf' else '')
-            + (f', Detail {filt["detail"]:g}' if filt['art'] == 'hochpass' else '') + f'): {time.time() - t_f:.1f} s')
+            + (f', Detail {filt["detail"]:g}' if filt['art'] == 'hochpass' else '') + (', Protuberanzen geschützt' if filt.get('protSchutz', True) else '') + f'): {time.time() - t_f:.1f} s')
     prot['koronaFilter'] = filt
     prof = compute_profile(dev, moon, sun, bw, max(1, int(round(F / 2))))
     sky = p.get('himmel', 0.0) * sky_rgb(dev, moon, sun, prof, bw, max(1, int(round(F / 2))))  # ältere JSON ohne „himmel“: kein Abzug
