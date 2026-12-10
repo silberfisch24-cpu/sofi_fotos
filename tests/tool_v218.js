@@ -27,7 +27,11 @@ const URL_=process.argv[2]||'http://127.0.0.1:8765/finsternis-fusion.html';
     return {chk,badCode:bad.status};
   });
   const fremd=await fetch(URL_.replace(/[^/]*$/,'')+'api/voll/start',{method:'POST',headers:{Origin:'http://evil.example','Content-Type':'application/json'},body:'{}'}).then(r=>r.status);
-  const r={imp,api:{...api,fremd}};
+  /* DNS-Rebinding: fremder Host-Name, der auf 127.0.0.1 zeigt (Host und Origin gleich) */
+  const http=require('http'),u=new URL(URL_),req=(method,path,h)=>new Promise(res=>{const r=http.request({host:u.hostname,port:u.port,method,path,headers:h},x=>{x.resume();res(x.statusCode)});r.end('{}')});
+  const rebind={post:await req('POST','/api/voll/start',{Host:'evil.test:'+u.port,Origin:'http://evil.test:'+u.port,'Content-Type':'application/json'}),
+    get:await req('GET','/api/voll/pruefen',{Host:'evil.test:'+u.port}),localhost:await req('GET','/api/voll/pruefen',{Host:'localhost:'+u.port})};
+  const r={imp,api:{...api,fremd,rebind}};
   /* (3) optional echter Lauf */
   if(process.argv[4]){
     const j=JSON.parse(fs.readFileSync(process.argv[3],'utf8')),ordner=process.argv[4];
@@ -42,6 +46,6 @@ const URL_=process.argv[2]||'http://127.0.0.1:8765/finsternis-fusion.html';
   }
   console.log(JSON.stringify(r,null,1));
   const ok=imp.gam===2.1&&imp.ev===1&&imp.himmel===imp.himmelStd&&imp.zonenA&&Math.abs(imp.moonDx-1.5)<1e-6&&!imp.schwarz&&imp.warn&&imp.gamFeld==='2.10'
-    &&api.chk.skript===true&&api.badCode===400&&fremd===403&&(!r.lauf||(r.lauf.code===0&&r.lauf.pngBytes>1000));
+    &&api.chk.skript===true&&api.badCode===400&&fremd===403&&rebind.post===403&&rebind.get===403&&rebind.localhost===200&&(!r.lauf||(r.lauf.code===0&&r.lauf.pngBytes>1000));
   console.log(ok?'OK':'FEHLER');await b.close();process.exit(ok?0:1);
 })();

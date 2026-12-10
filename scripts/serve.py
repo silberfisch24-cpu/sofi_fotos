@@ -12,8 +12,9 @@ Zusätzlich startet der Server auf Wunsch das Skript für die volle Auflösung (
   GET  /api/voll/status?id=…        läuft?, Rückgabecode, letzte Logzeilen, fertige Dateien
   GET  /api/voll/datei?id=…&name=…  eine Ausgabedatei herunterladen
   POST /api/voll/stopp?id=…         Lauf abbrechen
-Ausgabe nach <Repo>/ergebnis/<Zeitstempel>/. Nur 127.0.0.1; POST nur von der eigenen Seite (Origin-Prüfung), damit keine
-fremde Webseite im Browser Läufe starten kann. Das Skript läuft als eigener Prozess mit demselben Python wie der Server.
+Ausgabe nach <Repo>/ergebnis/<Zeitstempel>/. Nur 127.0.0.1. Alle /api-Anfragen brauchen den Host 127.0.0.1:<Port> oder
+localhost:<Port> (gegen DNS-Rebinding: eine fremde Domain, die auf 127.0.0.1 zeigt, schickt ihren eigenen Host-Namen),
+POST zusätzlich, falls vorhanden, eine Origin aus derselben Liste. So kann keine fremde Webseite im Browser Läufe starten. Das Skript läuft als eigener Prozess mit demselben Python wie der Server.
 
 Aufruf:  python scripts/serve.py  [--port 8765]  [--kein-browser]
 """
@@ -27,6 +28,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 import urllib.parse
 import webbrowser
 
@@ -52,7 +54,7 @@ def starten(body):
     j = body.get('json')
     if not isinstance(j, dict) or 'parameter' not in j:
         return 400, {'fehler': 'Kein Tool-JSON übergeben.'}
-    lid = time.strftime('%Y%m%d-%H%M%S')
+    lid = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6]  # eindeutig auch bei zwei Starts je Sekunde
     d = ERGEBNIS / lid
     d.mkdir(parents=True, exist_ok=True)
     (d / 'parameter.json').write_text(json.dumps(j, ensure_ascii=False, indent=1), encoding='utf-8')
@@ -86,13 +88,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
-    def _fremd(self):
+    def _hosts(self):
+        port = self.server.server_address[1]
+        return {f'127.0.0.1:{port}', f'localhost:{port}'}
+
+    def _fremd(self, post):
+        hs = self._hosts()
+        if self.headers.get('Host') not in hs:
+            return True
         o = self.headers.get('Origin')
-        return o is not None and o != f'http://{self.headers.get("Host")}'
+        return post and o is not None and o not in {'http://' + h for h in hs}
 
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
+        if u.path.startswith('/api/') and self._fremd(False):
+            return self._json(403, {'fehler': 'Nur über 127.0.0.1 oder localhost erlaubt.'})
         if u.path == '/api/voll/pruefen':
             return self._json(200, pruefen())
         if u.path == '/api/voll/status':
@@ -116,7 +127,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
-        if self._fremd():
+        if self._fremd(True):
             return self._json(403, {'fehler': 'Nur von der Tool-Seite erlaubt.'})
         if u.path == '/api/voll/start':
             p = pruefen()
