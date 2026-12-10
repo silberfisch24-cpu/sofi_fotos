@@ -6,18 +6,134 @@ Den gibt der Browser nur frei, wenn die Seite "cross-origin isolated" ausgeliefe
 (Cross-Origin-Opener-Policy: same-origin, Cross-Origin-Embedder-Policy: require-corp).
 Per Doppelklick (file://) geht das nicht; daher dieser kleine Server nur für 127.0.0.1.
 
+Zusätzlich startet der Server auf Wunsch das Skript für die volle Auflösung (Knopf „Export (volle Auflösung)“ im Tool):
+  GET  /api/voll/pruefen            Python-Version, fehlende Pakete (requirements.txt), Skript vorhanden
+  POST /api/voll/start              {"json": {...Tool-JSON...}, "ordner": "RAW-Ordner", "aufloesung": "voll"|"halb"}
+  GET  /api/voll/status?id=…        läuft?, Rückgabecode, letzte Logzeilen, fertige Dateien
+  GET  /api/voll/datei?id=…&name=…  eine Ausgabedatei herunterladen
+  POST /api/voll/stopp?id=…         Lauf abbrechen
+Ausgabe nach <Repo>/ergebnis/<Zeitstempel>/. Nur 127.0.0.1; POST nur von der eigenen Seite (Origin-Prüfung), damit keine
+fremde Webseite im Browser Läufe starten kann. Das Skript läuft als eigener Prozess mit demselben Python wie der Server.
+
 Aufruf:  python scripts/serve.py  [--port 8765]  [--kein-browser]
 """
 import argparse
 import functools
 import http.server
+import importlib.util
+import json
 import pathlib
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
 import webbrowser
 
-TOOL_DIR = pathlib.Path(__file__).resolve().parent.parent / 'tool'
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TOOL_DIR = ROOT / 'tool'
+SKRIPT = ROOT / 'vollaufloesung' / 'finsternis_voll.py'
+ERGEBNIS = ROOT / 'ergebnis'
+PAKETE = ('numpy', 'numba', 'rawpy', 'tifffile', 'scipy')
+LAEUFE = {}  # id → {'proc', 'dir', 'log'}
+SPERRE = threading.Lock()
+
+
+def pruefen():
+    fehlt = [p for p in PAKETE if importlib.util.find_spec(p) is None]
+    return {'python': sys.version.split()[0], 'fehlt': fehlt, 'skript': SKRIPT.exists(),
+            'installieren': f'"{sys.executable}" -m pip install -r "{ROOT / "vollaufloesung" / "requirements.txt"}"'}
+
+
+def starten(body):
+    ordner = pathlib.Path(str(body.get('ordner') or '')).expanduser()
+    if not ordner.is_dir():
+        return 400, {'fehler': f'RAW-Ordner nicht gefunden: {ordner}'}
+    j = body.get('json')
+    if not isinstance(j, dict) or 'parameter' not in j:
+        return 400, {'fehler': 'Kein Tool-JSON übergeben.'}
+    lid = time.strftime('%Y%m%d-%H%M%S')
+    d = ERGEBNIS / lid
+    d.mkdir(parents=True, exist_ok=True)
+    (d / 'parameter.json').write_text(json.dumps(j, ensure_ascii=False, indent=1), encoding='utf-8')
+    aufl = 'halb' if body.get('aufloesung') == 'halb' else 'voll'
+    cmd = [sys.executable, '-u', str(SKRIPT), str(d / 'parameter.json'), '--ordner', str(ordner), '--ausgabe', str(d),
+           '--name', 'finsternis', '--aufloesung', aufl]
+    log = open(d / 'log.txt', 'w', encoding='utf-8')
+    proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=str(SKRIPT.parent))
+    with SPERRE:
+        LAEUFE[lid] = {'proc': proc, 'dir': d, 'log': log}
+    return 200, {'id': lid, 'ordner': str(d)}
+
+
+def status(lid):
+    l = LAEUFE.get(lid)
+    if not l:
+        return 404, {'fehler': 'Unbekannter Lauf.'}
+    code = l['proc'].poll()
+    l['log'].flush()
+    zeilen = (l['dir'] / 'log.txt').read_text(encoding='utf-8', errors='replace').splitlines()[-12:]
+    dateien = sorted(p.name for p in l['dir'].iterdir() if p.suffix.lower() in ('.tif', '.png'))
+    return 200, {'laeuft': code is None, 'code': code, 'zeilen': zeilen, 'dateien': dateien, 'ordner': str(l['dir'])}
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def _json(self, code, obj):
+        b = json.dumps(obj, ensure_ascii=False).encode('utf-8')
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def _fremd(self):
+        o = self.headers.get('Origin')
+        return o is not None and o != f'http://{self.headers.get("Host")}'
+
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        q = dict(urllib.parse.parse_qsl(u.query))
+        if u.path == '/api/voll/pruefen':
+            return self._json(200, pruefen())
+        if u.path == '/api/voll/status':
+            return self._json(*status(q.get('id', '')))
+        if u.path == '/api/voll/datei':
+            l = LAEUFE.get(q.get('id', ''))
+            name = pathlib.Path(q.get('name', '')).name  # nur Dateinamen, keine Pfade
+            f = l['dir'] / name if l else None
+            if not f or not f.is_file():
+                return self._json(404, {'fehler': 'Datei nicht gefunden.'})
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/octet-stream')
+            self.send_header('Content-Disposition', f'attachment; filename="{name}"')
+            self.send_header('Content-Length', str(f.stat().st_size))
+            self.end_headers()
+            with open(f, 'rb') as fh:
+                while chunk := fh.read(1 << 20):
+                    self.wfile.write(chunk)
+            return
+        return super().do_GET()
+
+    def do_POST(self):
+        u = urllib.parse.urlparse(self.path)
+        if self._fremd():
+            return self._json(403, {'fehler': 'Nur von der Tool-Seite erlaubt.'})
+        if u.path == '/api/voll/start':
+            p = pruefen()
+            if p['fehlt'] or not p['skript']:
+                return self._json(409, {'fehler': 'Python-Pakete fehlen: ' + ', '.join(p['fehlt']) if p['fehlt'] else 'Skript fehlt.', **p})
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
+            except ValueError:
+                return self._json(400, {'fehler': 'Ungültiges JSON.'})
+            return self._json(*starten(body))
+        if u.path == '/api/voll/stopp':
+            l = LAEUFE.get(dict(urllib.parse.parse_qsl(u.query)).get('id', ''))
+            if l and l['proc'].poll() is None:
+                l['proc'].terminate()
+            return self._json(200, {'ok': True})
+        return self._json(404, {'fehler': 'Unbekannt.'})
+
     def end_headers(self):
         self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
         self.send_header('Cross-Origin-Embedder-Policy', 'require-corp')

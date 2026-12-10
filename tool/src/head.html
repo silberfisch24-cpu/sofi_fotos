@@ -132,7 +132,7 @@ a.dl{color:var(--accent)}
   <aside id="left" class="side">
     <details class="pn" data-k="datei" open><summary>Datei / Serien</summary><div class="pb">
       <div class="row"><button class="btn primary" id="pick" title="RAW-, TIFF- oder JPEG-Dateien öffnen">Öffnen…</button><button class="btn" id="demo" title="Eine künstliche Belichtungsreihe">Demo</button><button class="btn" id="demo3" title="Drei künstliche Serien, eine mit Diamantring">Demo ×3</button></div>
-      <input type="file" id="file" multiple hidden accept=".cr3,.cr2,.crw,.dng,.arw,.nef,.nrw,.orf,.raf,.rw2,.pef,.srw,.png,.jpg,.jpeg,.webp,.tif,.tiff,.lcp">
+      <input type="file" id="file" multiple hidden accept=".json,.cr3,.cr2,.crw,.dng,.arw,.nef,.nrw,.orf,.raf,.rw2,.pef,.srw,.png,.jpg,.jpeg,.webp,.tif,.tiff,.lcp">
       <div class="kv"><label for="work">Arbeitsauflösung</label><select id="work"><option value="1000">1000 px</option><option value="1400" selected>1400 px</option><option value="1800">1800 px</option><option value="2400">2400 px</option><option value="3200">3200 px</option><option value="99999">RAW halbe Größe</option></select></div>
       <div class="kv"><label for="perser">Bilder je Serie</label><input type="number" id="perser" value="7" min="1" max="20" step="1"></div>
       <div class="kv"><label for="curve" title="Tonkurve von TIFF/PNG/JPEG">Kurve TIFF/JPEG</label><select id="curve"><option value="auto" selected>automatisch</option><option value="srgb">sRGB</option><option value="g22">Gamma 2,2</option><option value="g18">Gamma 1,8</option><option value="linear">linear</option></select></div>
@@ -205,6 +205,10 @@ a.dl{color:var(--accent)}
     </div></details>
     <details class="pn" data-k="export"><summary>Export</summary><div class="pb">
       <div class="row"><button class="btn" id="exppng">PNG</button><button class="btn" id="exptif">TIFF 16</button><button class="btn" id="exptif32" title="Lineare HDR-Fusion als 32-Bit-Gleitkomma-TIFF">TIFF 32 lin.</button><button class="btn" id="expjson" title="Einstellungen, Info und Historie als JSON speichern und kopieren">JSON</button></div>
+      <div class="sub">Volle Auflösung (Skript auf diesem PC)</div>
+      <div class="kv"><label for="vollordner" title="Ordner mit den Original-RAWs; wird rekursiv nach den Dateinamen der Serien durchsucht">RAW-Ordner</label><input type="text" id="vollordner" placeholder="C:\…\SoFi_raw" spellcheck="false"></div>
+      <div class="row"><select id="vollaufl" aria-label="Auflösung"><option value="voll">voll</option><option value="halb">halb (4× schneller)</option></select><button class="btn primary" id="expvoll" title="Startet vollaufloesung/finsternis_voll.py mit den aktuellen Einstellungen">Export (volle Auflösung)</button><button class="btn" id="vollstopp" hidden>Abbrechen</button></div>
+      <div id="vollout" class="hint"></div>
       <p class="hint help">Export in der Arbeitsauflösung. PNG und TIFF 16 enthalten das entwickelte Ergebnis, TIFF 32 die lineare HDR-Fusion zur Weiterbearbeitung. Alle Exporte enthalten die Einstellungen, das Info-Feld und die Historie als JSON (TIFF: Bildbeschreibung, PNG: Textfeld „Description“). Wird ein Download blockiert, hilft ein Rechtsklick auf die Vorschau oder die lokal gespeicherte HTML-Datei.</p>
       <img id="exportimg" alt="Exportvorschau">
       <textarea id="jsonout" readonly rows="4" style="display:none;width:100%;margin-top:6px;background:var(--field);color:var(--ink);border:1px solid var(--line);border-radius:4px;font:11px ui-monospace,monospace"></textarea>
@@ -274,6 +278,8 @@ a.dl{color:var(--accent)}
     <dt>PNG, TIFF 16</dt><dd>Entwickeltes Ergebnis in Arbeitsauflösung (8 bzw. 16 Bit, sRGB).</dd>
     <dt>TIFF 32 lin.</dt><dd>Lineare HDR-Fusion als 32-Bit-Gleitkomma, vor Entwicklung und Filter, zur Weiterbearbeitung.</dd>
     <dt>JSON</dt><dd>Alle Einstellungen, Info und Historie; steckt auch in jedem Bild (TIFF-Beschreibung, PNG-Textfeld). Eingabe für <code>vollaufloesung/finsternis_voll.py</code>.</dd>
+    <dt>JSON laden</dt><dd>Ein exportiertes JSON öffnen oder ins Bild ziehen: übernimmt alle Regler und Schalter (fehlende auf Standard, Werte außerhalb eines Reglerbereichs unverändert, mit Hinweis). Mond, Zonen und EV± nur, wenn dieselben Bilder geladen sind.</dd>
+    <dt>Export (volle Auflösung)</dt><dd>Startet das Skript auf diesem PC mit den aktuellen Einstellungen (nur über <code>start-tool.bat</code>). RAW-Ordner angeben (wird nach den Dateinamen durchsucht), „voll“ oder „halb“. Fortschritt in der Kopfzeile; Ergebnis (TIFF 16, TIFF 32 linear, PNG-Vorschau) in <code>ergebnis/&lt;Zeit&gt;/</code> im Tool-Ordner und als Download-Links. Fehlen Python-Pakete, steht der Installationsbefehl im Panel.</dd>
   </dl>
   <h3 id="h-tasten">Bedienung</h3>
   <p>Tab: Leisten aus/ein · Strg+Z / Strg+Umschalt+Z: Historie · Leistenrand ziehen: Breite, Doppelklick darauf: automatisch · Bedienfeld-Titel: auf-/zuklappen · Esc: Handbuch schließen.</p>

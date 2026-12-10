@@ -57,7 +57,7 @@ Belichtungsdaten, Ausrichtung, Mondfit (Abplattung 1,7 %) und Serien-Kombination
    Serien mit Streulicht am Rand (Diamantring) werden automatisch ausgelassen.
 7. **Entwicklung**: Belichtung, Himmel abziehen, Schwarzpunkt, asinh-Kompression, Gamma, Sättigung,
    radiale Angleichung um die Sonnenmitte (Stärke `alpha`), optional schwarze Mondscheibe.
-8. **Export**: PNG, 16-Bit-TIFF, 32-Bit-Float-TIFF (linear) und JSON mit allen Parametern.
+8. **Export**: PNG, 16-Bit-TIFF, 32-Bit-Float-TIFF (linear) und JSON mit allen Parametern. Ein JSON lässt sich wieder öffnen (ab v2.18). **Export (volle Auflösung)** startet `vollaufloesung/finsternis_voll.py` über `scripts/serve.py` (Ergebnis in `ergebnis/<Zeit>/`, Python-Pakete aus `vollaufloesung/requirements.txt` nötig).
    Das JSON steckt auch im TIFF-Tag `ImageDescription` bzw. im PNG-`tEXt` „Description“.
 
 Fusion und Entwicklung laufen per WebGPU auf der Grafikkarte (sonst auf dem Prozessor),
