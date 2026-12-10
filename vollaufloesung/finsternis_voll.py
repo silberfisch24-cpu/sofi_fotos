@@ -1367,6 +1367,7 @@ def main():
     for k, j in (('art', 'filterArt'), ('staerke', 'filterStaerke'), ('ordnung', 'filterOrdnung'), ('detail', 'filterDetail'), ('protSchutz', 'protSchutz')):
         if p.get(j) is not None:
             filt[k] = p[j]
+    filt['mondSchwarz'] = bool(black)
     if a.filter != 'json':
         filt['art'] = a.filter
     if a.filter_staerke is not None:

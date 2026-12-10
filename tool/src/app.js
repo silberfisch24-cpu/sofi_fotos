@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.17';
+const VERSION='2.18';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -588,9 +588,10 @@ function kfHochpass(L,V,rr,w,h,R,detail){
   return acc;
 }
 /* Filter-Einstellungen aus den flachen Reglerwerten S.p.filterArt … (so stehen sie auch im JSON unter parameter) */
-const filterParams=()=>({art:S.p.filterArt,staerke:S.p.filterStaerke,ordnung:S.p.filterOrdnung,detail:S.p.filterDetail,protSchutz:S.p.protSchutz!==false});
+const filterParams=()=>({art:S.p.filterArt,staerke:S.p.filterStaerke,ordnung:S.p.filterOrdnung,detail:S.p.filterDetail,protSchutz:S.p.protSchutz!==false,mondSchwarz:$('#black').checked});
 /* Protuberanzen-Schutz wie prot_maske in korona_filter.py: R/G zwischen 3 und 6 weich 0→1 (Korona ≈ 1,6, Protuberanzen
-   13–27, gemessen an 9380–9386), nur bis 1,3 R (weich ab 1,25 R). Keine Aufweitung (dil 0): aufgeweitet blieb
+   13–27, gemessen an 9380–9386 in der linearen Fusion nach Tageslicht-Weißabgleich und Kameramatrix; mit „pro Bild“ oder
+   „wie Referenzbild“ verschieben sich die Verhältnisse um wenige Prozent, bei diesem Abstand unkritisch), nur bis 1,3 R (weich ab 1,25 R). Keine Aufweitung (dil 0): aufgeweitet blieb
    ungefilterte Korona als heller Rand um die Protuberanz stehen. maxSep bleibt für eine Aufweitung > 0 erhalten. */
 const PROT={rg:[3,6],dil:0,rmax:[1.25,1.3]};
 const smooth01=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
@@ -614,9 +615,10 @@ function koronaFilter(hd){
   const L=new Float32Array(P),V0=new Uint8Array(P),V=new Uint8Array(P),rr=new Float32Array(P),th=new Float32Array(P),wm=new Float32Array(P);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,o=i*3,Y=0.2126*rgb[o]+0.7152*rgb[o+1]+0.0722*rgb[o+2],d=md(x,y);
     if(Y>0&&isFinite(Y)){V0[i]=1;L[i]=Math.log(Y);if(d>=1.01*R)V[i]=1}
-    rr[i]=Math.hypot(x-sx,y-sy);th[i]=Math.atan2(y-sy,x-sx);wm[i]=smooth01((d-0.98*R)/(0.02*R))}
-  /* Einblenden schon ab 0,98 R (unter der schwarzen Mondscheibe): bis v2.15 ab R, der hellste Ring am Rand blieb dann
-     ungefiltert und stand als gelber Saum vor der abgedunkelten Korona. */
+    rr[i]=Math.hypot(x-sx,y-sy);th[i]=Math.atan2(y-sy,x-sx);wm[i]=f.mondSchwarz?smooth01((d-0.98*R)/(0.02*R)):smooth01((d-R)/(0.01*R))}
+  /* Mit „Mond schwarz“ schon ab 0,98 R einblenden (unter der schwarzen Scheibe): bis v2.15 ab R, der hellste Ring am Rand
+     blieb dann ungefiltert und stand als gelber Saum vor der abgedunkelten Korona. Ohne „Mond schwarz“ ist die Scheibe
+     sichtbar; dort ist L ≪ m und der Filter höbe 0,98–1 R als hellen Ring an, also wie bis v2.15 erst ab R (QA PR 12). */
   S.protMask=null;
   if(f.protSchutz){const pm=protMaske(rgb,w,h,R,md);for(let i=0;i<P;i++)wm[i]*=1-pm[i];S.protMask={w,h,m:pm}}
   let dL;
@@ -667,6 +669,10 @@ async function withMaybeLib(files,fn){return files.filter(f=>RAWX.test(f.name)).
 
 async function loadFiles(files){
   files=[...files];if(!files.length||S.busy)return;
+  const js=files.filter(f=>/\.json$/i.test(f.name));
+  if(js.length){files=files.filter(f=>!/\.json$/i.test(f.name));
+    try{applyJSON(JSON.parse(await js[0].text()),js[0].name)}catch(e){status('JSON nicht lesbar: '+e.message,false);$('#status').classList.add('warn')}
+    if(!files.length)return}
   const lcps=files.filter(f=>/\.lcp$/i.test(f.name));
   if(lcps.length){
     files=files.filter(f=>!/\.lcp$/i.test(f.name));
@@ -2154,7 +2160,7 @@ document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',
   S.view=b.dataset.view;document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-pressed',x===b));request('tone',1)}));
 $('#zoom').addEventListener('change',e=>{S.zoom=e.target.value;layoutCanvas();drawOverlay()});
 $('#guides').addEventListener('change',drawOverlay);
-$('#black').addEventListener('change',()=>request('tone',1));
+$('#black').addEventListener('change',()=>{if(S.p.filterArt!=='aus')request('filter',1);else request('tone',1)});
 $('#pick').addEventListener('click',()=>$('#file').click());
 $('#file').addEventListener('change',e=>{loadFiles(e.target.files);e.target.value=''});
 $('#demo').addEventListener('click',()=>makeDemo(1));
@@ -2272,6 +2278,72 @@ function infoJSON(kind){
   o.ansicht={schwarzeMondscheibe:$('#black').checked,abplattungErlaubt:$('#ellipse').checked,serienKombiniert:S.useSeries,serienModus:S.combMode};
   return o;
 }
+/* ---------- JSON-Import ----------
+   Übernimmt ein exportiertes JSON (Tool ab v2.6): Regler und Schalter immer; fehlende Regler auf Standard (DEFP).
+   Werte außerhalb des Reglerbereichs (z. B. Gamma > 1,5 aus v2.16) werden unverändert übernommen und gemeldet, nicht
+   geklemmt. Bildbezogenes (Mond, Sonnenmitte, Zonen, EV±) nur, wenn dieselben Bilder geladen sind; der Mond nur bei
+   gleicher Arbeitsauflösung, sonst sucht das Tool ihn selbst. Objektivprofil/Farbversatz wirken beim Dekodieren:
+   bei Abweichung wird die Serie über den Schalter neu gelesen. */
+function applyJSON(j,name){
+  if(!j||typeof j.parameter!=='object')throw new Error('kein Tool-JSON (Feld „parameter“ fehlt)');
+  const p=j.parameter,notes=[],fehlt=[];
+  const alt={objKorr:S.p.objKorr,dispMessen:S.p.dispMessen,wbMode:S.p.wbMode};
+  for(const k of Object.keys(DEFP)){if(k in p)S.p[k]=p[k];else{S.p[k]=DEFP[k];fehlt.push(k)}}
+  for(const sp of Object.values(SPECS).flat()){
+    if(sp.geo||sp.sun||!(sp.k in p))continue;const v=S.p[sp.k];
+    if(typeof v==='number'&&(v<sp.min||v>sp.max))notes.push(`${sp.l} ${v} außerhalb ${sp.min}–${sp.max}, übernommen`);
+  }
+  const an=j.ansicht||{};if('schwarzeMondscheibe' in an)$('#black').checked=!!an.schwarzeMondscheibe;if('abplattungErlaubt' in an)$('#ellipse').checked=!!an.abplattungErlaubt;
+  let bild='keine Bilder geladen';
+  if(S.frames.length&&Array.isArray(j.bilder)){
+    const by=new Map(j.bilder.map(b=>[b.datei,b]));let n=0;
+    S.frames.forEach(f=>{const b=by.get(f.name);if(b){f.zoneA=!!b.zoneA;f.zoneB=!!b.zoneB;f.evc=b.evc||0;n++}});
+    bild=`${n}/${S.frames.length} Bilder zugeordnet`;
+    const aw=j.arbeitsaufloesung,m=j.mond;
+    if(n===S.frames.length&&m&&aw&&aw[0]===S.W&&aw[1]===S.H){
+      S.moon={...S.moon,cx:m.cx,cy:m.cy,r:m.r,q:1-(m.abplattung||0),phi:m.grosseAchseGrad||0,ok:true,src:'JSON'};
+      if(j.sonnenmitte)S.sun={dx:+j.sonnenmitte.dx||0,dy:+j.sonnenmitte.dy||0};bild+=', Mond übernommen';
+    }else bild+=', Mond selbst gesucht';
+  }
+  $('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
+  for(const [id,k] of [['#objkorr','objKorr'],['#dispkorr','dispMessen'],['#wbmode','wbMode']]){
+    const v=S.p[k];if(v===alt[k])continue;const e=$(id);S.p[k]=alt[k];if(e.type==='checkbox')e.checked=!!v;else e.value=v;e.dispatchEvent(new Event('change'))}
+  syncSliders();setupGeoSliders();renderTable();
+  S.msg=`JSON ${name} (v${j.version||'?'}): ${bild}`+(fehlt.length?`; Standard für ${fehlt.join(', ')}`:'')+(notes.length?'; '+notes.join('; '):'');
+  status(S.msg,false);if(notes.length)$('#status').classList.add('warn');
+  if(S.frames.length)request('merge',1);
+  histPush('JSON geladen: '+name,true);
+}
+
+/* ---------- Export in voller Auflösung über scripts/serve.py ---------- */
+const VOLL={id:null,timer:null};
+async function vollStart(){
+  const out=$('#vollout'),ordner=$('#vollordner').value.trim();
+  if(location.protocol==='file:'){out.textContent='Nur mit start-tool.bat (lokaler Server) möglich.';return}
+  if(!S.frames.length){out.textContent='Erst Bilder laden und einstellen.';return}
+  if(!ordner){out.textContent='Bitte den RAW-Ordner angeben.';return}
+  try{localStorage.setItem('ff.vollordner',ordner)}catch(_){}
+  let chk;try{chk=await (await fetch('api/voll/pruefen')).json()}catch(e){out.textContent='Server antwortet nicht. Tool über start-tool.bat starten (ältere serve.py kennt diesen Export nicht).';return}
+  if(!chk.skript){out.textContent='Skript vollaufloesung/finsternis_voll.py nicht gefunden.';return}
+  if(chk.fehlt.length){out.textContent=`Python ${chk.python}: Pakete fehlen (${chk.fehlt.join(', ')}). In einer Eingabeaufforderung installieren: ${chk.installieren}`;return}
+  const r=await fetch('api/voll/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({json:infoJSON('volle Auflösung'),ordner,aufloesung:$('#vollaufl').value})});
+  const a=await r.json();if(!r.ok){out.textContent='Start fehlgeschlagen: '+a.fehler;return}
+  VOLL.id=a.id;$('#vollstopp').hidden=false;$('#expvoll').disabled=true;out.textContent='Läuft, Ausgabe nach '+a.ordner;
+  status('Volle Auflösung: gestartet …',true);vollPoll();
+}
+async function vollPoll(){
+  clearTimeout(VOLL.timer);if(!VOLL.id)return;
+  let st;try{st=await (await fetch('api/voll/status?id='+VOLL.id)).json()}catch(e){VOLL.timer=setTimeout(vollPoll,3000);return}
+  const last=(st.zeilen||[]).filter(z=>z.trim()).pop()||'';
+  if(st.laeuft){status('Volle Auflösung: '+last.replace(/^\[\s*[\d.]+ s\]\s*/,''),true);VOLL.timer=setTimeout(vollPoll,1500);return}
+  const out=$('#vollout');out.innerHTML='';$('#vollstopp').hidden=true;$('#expvoll').disabled=false;status(st.code===0?'Volle Auflösung fertig.':'Volle Auflösung abgebrochen (Code '+st.code+').',false);headIdle();
+  const p=document.createElement('div');p.textContent=(st.code===0?'Fertig: ':'Fehler, letzte Zeilen: '+(st.zeilen||[]).slice(-3).join(' | ')+' · ')+st.ordner;out.appendChild(p);
+  for(const n of st.dateien||[]){const a=document.createElement('a');a.href=`api/voll/datei?id=${VOLL.id}&name=${encodeURIComponent(n)}`;a.textContent=n;a.download=n;a.style.marginRight='8px';out.appendChild(a)}
+  VOLL.id=null;
+}
+$('#expvoll').addEventListener('click',()=>vollStart().catch(e=>{$('#vollout').textContent='Fehler: '+e.message}));
+$('#vollstopp').addEventListener('click',async()=>{if(VOLL.id)await fetch('api/voll/stopp?id='+VOLL.id,{method:'POST'})});
+try{$('#vollordner').value=localStorage.getItem('ff.vollordner')||''}catch(_){}
 $('#expjson').addEventListener('click',async()=>{
   const j=JSON.stringify(infoJSON('JSON'),null,1);
   blobSave(new Blob([j],{type:'application/json'}),'finsternis-fusion-parameter.json');

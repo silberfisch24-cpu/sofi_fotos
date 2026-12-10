@@ -264,7 +264,8 @@ def korona_filter(hdr, moon, sun, f, log=print):
         L = np.where(V0, np.log(np.where(V0, Y, 1)), 0).astype(np.float32)
     md, r, th = _geometrie(H, W, moon, sun)
     V = V0 & (md >= 1.01 * R)
-    wm = _smooth((md - 0.98 * R) / (0.02 * R)).astype(np.float32)
+    # Mit schwarzer Mondscheibe ab 0,98 R einblenden, sonst erst ab R (sichtbarer Mond, kein heller Ring; wie koronaFilter im Tool)
+    wm = (_smooth((md - 0.98 * R) / (0.02 * R)) if f.get('mondSchwarz', True) else _smooth((md - R) / (0.01 * R))).astype(np.float32)
     if f.get('protSchutz', True):
         wm *= 1 - prot_maske(hdr, md, R)
     if art in ('nrgf', 'fnrgf'):
