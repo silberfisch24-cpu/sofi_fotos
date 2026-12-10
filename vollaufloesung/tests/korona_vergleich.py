@@ -56,7 +56,31 @@ L = np.log(0.2126 * o[..., 0] + 0.7152 * o[..., 1] + 0.0722 * o[..., 2])
 sel = (md > 1.1 * R) & (r < 3.5 * R)
 prof = [L[sel & (np.abs(r - rr) < 2)].mean() for rr in np.arange(1.2 * R, 3.4 * R, 10)]
 check('NRGF macht ein radiales Profil flach', np.ptp(prof) < 0.02, f'Ringmittel schwanken um {np.ptp(prof):.4f} (vorher {4 * math.log(3.4 / 1.2):.2f})')
-check('Mondscheibe unverändert', np.array_equal(o[md < 0.99 * R], img[md < 0.99 * R]), 'innen identisch')
+check('Mondscheibe unverändert', np.array_equal(o[md < 0.98 * R], img[md < 0.98 * R]), 'innen bis 0,98 R identisch')
+
+# Kein heller Saum am Mondrand (v2.16 / Skript 1.6): steiler Abfall r⁻¹⁰ wie an der echten inneren Korona.
+# Bis Skript 1.5 blendete der Filter erst ab R ein, der Ring R … 1,01 R blieb ungefiltert und lag weit über dem nächsten.
+img10, md = bild(-10 * np.log(np.maximum(r, R) / R))
+o10 = KF.korona_filter(img10, moon, sun, {'art': 'nrgf'})
+lum = lambda a: np.log(0.2126 * a[..., 0] + 0.7152 * a[..., 1] + 0.0722 * a[..., 2])
+ring_a = (md >= R) & (md < 1.01 * R)
+ring_b = (md >= 1.02 * R) & (md < 1.04 * R)
+stufe0 = lum(img10)[ring_a].mean() - lum(img10)[ring_b].mean()
+stufe1 = lum(o10)[ring_a].mean() - lum(o10)[ring_b].mean()
+check('Kein heller Saum am Rand', stufe1 <= stufe0 + 0.05, f'Stufe ln Y zwischen R…1,01 R und 1,02…1,04 R: vorher {stufe0:.2f}, gefiltert {stufe1:.2f}')
+
+# Protuberanzen-Schutz: magenta Fleck (R/G = 15) bei 1,05 R bleibt unverändert, die Korona daneben wird gefiltert.
+imgp, md = bild(Lr + noise)
+fl = (np.hypot(xs - (moon['cx'] + 1.06 * R), ys - moon['cy']) < 4) & (md >= 1.01 * R)
+imgp[fl] = imgp[fl] * np.array([15 / 1.1, 1, 1.5 / 0.8], np.float32)
+an = KF.korona_filter(imgp, moon, sun, {'art': 'nrgf', 'protSchutz': True})
+aus = KF.korona_filter(imgp, moon, sun, {'art': 'nrgf', 'protSchutz': False})
+d_an = np.abs(np.log(an[fl][:, 1] / imgp[fl][:, 1])).max()
+d_aus = np.abs(np.log(aus[fl][:, 1] / imgp[fl][:, 1])).max()
+nb = (md > 1.06 * R) & (md < 1.2 * R) & ~fl
+d_kor = np.abs(np.log(an[nb][:, 1] / aus[nb][:, 1])).max()
+check('Protuberanz geschützt', d_an < 1e-5 and d_aus > 0.1 and d_kor < 1e-5,
+      f'Änderung im Fleck mit Schutz {d_an:.1e}, ohne {d_aus:.2f}; Korona daneben gleich wie ohne Schutz ({d_kor:.1e})')
 cr = o[..., 0] / o[..., 1]
 check('Farbe bleibt', np.allclose(cr[sel], 1.1, rtol=1e-5), f'R/G {cr[sel].min():.6f}…{cr[sel].max():.6f}')
 

@@ -177,8 +177,9 @@ a.dl{color:var(--accent)}
       <canvas id="histo" width="256" height="64" aria-label="Histogramm"></canvas><div id="histinfo"></div>
       <div class="row"><button class="btn" id="autoev">Auto-Belichtung</button><label title="Mondscheibe schwarz maskieren"><input type="checkbox" id="black" checked> Mond schwarz</label></div>
       <div id="sl-tone"></div>
-      <div class="kv"><label for="filterart" title="Strukturfilter für die Korona, auf der linearen Fusion vor der Entwicklung, Ringe um die Sonnenmitte">Korona-Filter</label><select id="filterart"><option value="aus" selected>aus</option><option value="nrgf">NRGF</option><option value="fnrgf">FNRGF</option><option value="hochpass">Hochpass (Druckmüller)</option></select></div>
+      <div class="kv"><label for="filterart" title="Strukturfilter für die Korona, auf der linearen Fusion vor der Entwicklung, Ringe um die Sonnenmitte">Korona-Filter</label><select id="filterart"><option value="aus">aus</option><option value="nrgf">NRGF</option><option value="fnrgf" selected>FNRGF</option><option value="hochpass">Hochpass (Druckmüller)</option></select></div>
       <div id="sl-filter"></div>
+      <div class="row"><label title="Filter wirkt nicht auf Protuberanzen (Farbe: R/G über 3 bis 6, bis 1,3 R)"><input type="checkbox" id="protschutz" checked> Protuberanzen schützen</label><label title="Schutzmaske im Ergebnis cyan einblenden"><input type="checkbox" id="protshow"> Maske zeigen</label></div>
       <p class="hint help">NRGF teilt jeden Ring um die Sonne durch seine Helligkeit und Streuung, dadurch ist die Korona überall gleich hell. FNRGF macht das zusätzlich abhängig vom Winkel (Ordnung = Feinheit) und hebt Strahlen besser hervor. Hochpass verstärkt feine Strukturen, jede Größe auf ihren örtlichen Kontrast normiert (Detail &gt; 1 verstärkt). Der Export „TIFF 32 lin.“ bleibt ungefiltert.</p>
     </div></details>
     <details class="pn" data-k="fusion" open><summary>Fusion</summary><div class="pb">
@@ -257,6 +258,7 @@ a.dl{color:var(--accent)}
     <dt>Auto-Belichtung</dt><dd>Setzt die Belichtung so, dass die Korona zwischen 1,15 und 2 R im Median auf 0,12 (linear) liegt.</dd>
     <dt>Mond schwarz</dt><dd>Maskiert die Mondscheibe mit weicher 1-px-Kante.</dd>
     <dt>Korona-Filter</dt><dd><b>NRGF</b>: jeder Ring um die Sonne auf gleiche Helligkeit und Streuung, ganze Korona gleich hell. <b>FNRGF</b>: zusätzlich winkelabhängig (Fourier-Ordnung), hebt Strahlen hervor. <b>Hochpass</b> (MGN-artig): feine Strukturen auf örtlichen Kontrast normiert. Arbeitet auf ln Y, Farbe bleibt.</dd>
+    <dt>Protuberanzen schützen</dt><dd>Der Korona-Filter wirkt nicht auf Protuberanzen (erkannt an der Farbe: Rot/Grün über 3, voll ab 6; Korona ≈ 1,6), nur bis 1,3 R. Standard an. „Maske zeigen“ färbt die geschützten Pixel cyan.</dd>
     <dt>EV aus Bilddaten messen</dt><dd>Belichtungsstufen aus überlappenden, unübersteuerten Pixeln statt nur EXIF. Empfohlen an.</dd>
     <dt>Weißabgleich</dt><dd>Tageslicht (Standard, Kamera-Prematrix), wie Referenzbild (dessen Kamera-WB für alle) oder pro Bild.</dd>
     <dt>Mond suchen, Mitte anklicken</dt><dd>Kantenfit (Strahlen mit Gradient, robuster Ellipsenfit); bei Fehlschlag Mitte anklicken und erneut suchen.</dd>

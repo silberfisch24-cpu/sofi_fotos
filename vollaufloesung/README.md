@@ -151,7 +151,13 @@ gewichtet sie deshalb herunter.
 Wahlweise ein Strukturfilter auf der linearen Fusion, vor der Entwicklung (`korona_filter.py`, im Tool dieselbe
 Rechnung). Alle drei arbeiten auf L = ln(Y) und ändern die Farbe nicht (RGB · exp(L′ − L)). Längen sind in
 Mondradien R angegeben, damit Tool und Skript bei verschiedener Auflösung dasselbe tun. Ringe liegen um die
-Sonnenmitte, die Mondscheibe bleibt, der Filter blendet zwischen R und 1,01 R ein.
+Sonnenmitte, die Mondscheibe bleibt. Ab Skript 1.6 blendet der Filter zwischen 0,98 R und R ein (vorher R bis 1,01 R:
+der hellste Ring direkt am Rand blieb ungefiltert und stand als gelber Saum vor der abgedunkelten Korona).
+
+Protuberanzen-Schutz (ab 1.6, im Tool „Protuberanzen schützen“, JSON `protSchutz`, Standard an): Wo das Verhältnis
+R/G zwischen 3 und 6 liegt (Korona ≈ 1,6, Protuberanzen 13–27, gemessen an 9380–9386), wird die Filterwirkung weich
+bis auf 0 zurückgenommen, nur bis 1,3 R. Die Maske wird nicht aufgeweitet: Sonst bleibt ungefilterte Korona als
+heller Rand um die Protuberanz stehen.
 
 | Filter | Rechnung | Einstellungen |
 |--------|----------|---------------|

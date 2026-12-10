@@ -2,8 +2,16 @@
 
 Alle Filter arbeiten auf der Log-Helligkeit L = ln(Y), Y = 0,2126 R + 0,7152 G + 0,0722 B, und ändern die Farbe nicht:
 RGB' = RGB · exp(L' − L). Längen sind in Einheiten des Mondradius R angegeben, damit Tool (Arbeitsauflösung) und
-Skript (volle Auflösung) dasselbe rechnen. Die Mondscheibe bleibt unverändert, der Filter blendet zwischen R und
-1,01 R ein (Ellipsen-Metrik wie die Mondsuche). Mittelpunkt der Ringe ist die Sonnenmitte (Mond + Sonnenversatz).
+Skript (volle Auflösung) dasselbe rechnen. Die Mondscheibe bleibt unverändert (sie wird in der Entwicklung
+schwarz maskiert). Der Filter blendet schon zwischen 0,98 R und R ein (Ellipsen-Metrik wie die Mondsuche): Blendete er erst
+außerhalb von R ein, bliebe der hellste Ring direkt am Rand ungefiltert und stünde als heller Saum vor der abgedunkelten
+Korona (bis v2.15 / Skript 1.5). Die Statistik der Ringe nutzt weiterhin nur Pixel ab 1,01 R.
+
+Protuberanzen-Schutz (Schalter, Standard an): Protuberanzen leuchten in H-alpha und H-beta (magenta), die Korona ist
+weiß-gelb. Gemessen an 9380–9386 (linear, 1,01–1,12 R): Korona R/G ≈ 1,6, Protuberanz R/G 13–27. Gewicht
+p = smoothstep((R/G − 3)/3), ohne Aufweitung (aufgeweitet blieb ungefilterte Korona als heller Rand um die
+Protuberanz stehen), nur bis 1,3 R (weich ab 1,25 R),
+nur wo G > 0. Die Filterwirkung wird dort mit (1 − p) multipliziert, die Protuberanzen bleiben wie in der Fusion. Mittelpunkt der Ringe ist die Sonnenmitte (Mond + Sonnenversatz).
 
 NRGF (Morgan, Habbal & Woo 2006, Solar Phys. 236, 263): je Ring (Breite R/100) Mittelwert m(r) und
 Standardabweichung s(r) von L; z = (L − m)/s; Ergebnis L_f = m̄ + s̄·z mit m̄ = m(1,25 R) (Helligkeit der inneren
@@ -36,7 +44,40 @@ ABDECKUNG = (0.6, 0.9)   # FNRGF: Anteil gültiger Sektoren; darunter nur Ordnun
 RIDGE = 1e-3         # FNRGF: Strafterm RIDGE·k²·Σw auf Ordnung k (stabilisiert Ringe mit Lücken)
 BAND_SIGMA = (0.015, 0.04, 0.1, 0.25)
 LMAX = math.log(1e4)
-STANDARD = {'art': 'aus', 'staerke': 1.0, 'ordnung': 8, 'detail': 2.0}
+STANDARD = {'art': 'aus', 'staerke': 1.0, 'ordnung': 8, 'detail': 2.0, 'protSchutz': True}
+PROT_RG = (3.0, 6.0)   # R/G: darunter kein Schutz, darüber voller Schutz
+PROT_DIL = 0.0         # keine Aufweitung: aufgeweitet blieb ungefilterte Korona als heller Rand um die Protuberanz
+PROT_RMAX = (1.25, 1.3)  # Schutz nur innerhalb dieses Abstands (in R), weich ausgeblendet
+
+
+def _smooth(t):
+    t = np.clip(t, 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def _maxfilter(a, rad):
+    """Maximum über ein Quadrat (2 rad + 1)², getrennt in x und y (wie maxSep im Tool)."""
+    if rad < 1:
+        return a
+    out = a
+    for ax in (0, 1):
+        n = out.shape[ax]
+        pad = np.pad(out, [(rad, rad) if i == ax else (0, 0) for i in range(2)], constant_values=0)
+        m = out.copy()
+        for k in range(2 * rad + 1):
+            m = np.maximum(m, np.take(pad, range(k, k + n), axis=ax))
+        out = m
+    return out
+
+
+def prot_maske(hdr, md, R):
+    """Schutzgewicht 0…1 für Protuberanzen (Farbe R/G), siehe Kopfkommentar."""
+    G = hdr[..., 1]
+    with np.errstate(invalid='ignore', divide='ignore'):
+        q = np.where(G > 0, hdr[..., 0] / np.where(G > 0, G, 1), 0)
+    p = _smooth((q - PROT_RG[0]) / (PROT_RG[1] - PROT_RG[0])).astype(np.float32)
+    p = _maxfilter(p, int(round(PROT_DIL * R)))
+    return (p * (1 - _smooth((md / R - PROT_RMAX[0]) / (PROT_RMAX[1] - PROT_RMAX[0])))).astype(np.float32)
 
 
 def daempfung(k, K):
@@ -223,8 +264,9 @@ def korona_filter(hdr, moon, sun, f, log=print):
         L = np.where(V0, np.log(np.where(V0, Y, 1)), 0).astype(np.float32)
     md, r, th = _geometrie(H, W, moon, sun)
     V = V0 & (md >= 1.01 * R)
-    t = np.clip((md - R) / (0.01 * R), 0, 1)
-    wm = (t * t * (3 - 2 * t)).astype(np.float32)
+    wm = _smooth((md - 0.98 * R) / (0.02 * R)).astype(np.float32)
+    if f.get('protSchutz', True):
+        wm *= 1 - prot_maske(hdr, md, R)
     if art in ('nrgf', 'fnrgf'):
         res = _nrgf(L, V, r, th, R, art, int(f['ordnung']))
         if res is None:
