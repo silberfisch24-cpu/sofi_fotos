@@ -1460,7 +1460,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.16';
+const VERSION='2.17';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -3461,7 +3461,7 @@ const SPECS={
    {k:'sdx',l:'Sonnenmitte Δx',min:-30,max:30,fs:0.01,sun:'dx',u:'px',tone:1},{k:'sdy',l:'Sonnenmitte Δy',min:-30,max:30,fs:0.01,sun:'dy',u:'px',tone:1}],
  filter:[{k:'filterStaerke',l:'Filter-Stärke',min:0,max:1,fs:0.01,filt:1},{k:'filterOrdnung',l:'FNRGF-Ordnung',min:1,max:16,fs:1,filt:1},{k:'filterDetail',l:'Hochpass-Detail',min:0.5,max:4,fs:0.01,filt:1}],
  merge:[{k:'lo',l:'Schwarzschwelle',min:0.001,max:0.03,fs:0.01,m:100,u:'%'},{k:'hi',l:'Sättigungsgrenze',min:0.6,max:1,fs:0.01,m:100,u:'%'},{k:'k',l:'Gewicht lang',min:0,max:2,fs:0.01},{k:'d0',l:'Übergang ab',min:0,max:1.5,fs:0.005,u:'R'},{k:'d1',l:'Übergang bis',min:0.02,max:2,fs:0.005,u:'R'}],
- tone:[{k:'ev',l:'Belichtung',min:-20,max:10,fs:0.01,u:'EV',tone:1},{k:'himmel',l:'Himmel abziehen',min:0,max:1.5,fs:0.01,tone:1},{k:'alpha',l:'Radialausgleich',min:0,max:1.5,fs:0.01,tone:1},{k:'ks',l:'Kompression',min:0.1,max:1000,fs:0.1,log:1,tone:1},{k:'gam',l:'Gamma',min:0.8,max:3,fs:0.01,tone:1},{k:'bp',l:'Schwarzpunkt',min:0,max:0.2,fs:0.0005,tone:1},{k:'sat',l:'Farbsättigung',min:0,max:2.5,fs:0.01,tone:1}]
+ tone:[{k:'ev',l:'Belichtung',min:-20,max:10,fs:0.01,u:'EV',tone:1},{k:'himmel',l:'Himmel abziehen',min:0,max:1.5,fs:0.01,tone:1},{k:'alpha',l:'Radialausgleich',min:0,max:1.5,fs:0.01,tone:1},{k:'ks',l:'Kompression',min:0.1,max:1000,fs:0.1,log:1,tone:1},{k:'gam',l:'Gamma',min:0.3,max:1.5,fs:0.01,tone:1},{k:'bp',l:'Schwarzpunkt',min:0,max:0.2,fs:0.0005,tone:1},{k:'sat',l:'Farbsättigung',min:0,max:2.5,fs:0.01,tone:1}]
 };
 const sliders={};
 function buildSliders(){
@@ -3508,7 +3508,7 @@ const HELPP={
  himmel:['Anteil des gemessenen Himmels (je Kanal, dunkelster Profilring ab 2 R), der vor dem Radialausgleich abgezogen wird.','1 = Hintergrund schwarz. 0 = wie bis v2.11 (grauer Hintergrund). > 1 schneidet schwache äußere Korona ab.'],
  alpha:['Radialausgleich: hebt die Korona abhängig vom Abstand zur Sonne an (Bezug 1,25 R).','0 = natürlicher Abfall (außen sehr dunkel), 1 = Profil ganz flach. 0,5–0,9 typisch. Begrenzt auf ×300 und auf die Himmelshelligkeit.'],
  ks:['Stärke der asinh-Kompression (Lichter weich, Schatten angehoben).','Größer = mehr Dynamik sichtbar, flacher. 5–50 typisch; 0,1 ≈ linear.'],
- gam:['Gamma nach der Kompression.','> 1 hellt Schatten auf, < 1 dunkelt sie ab (kann schwache Korona schwarz drücken).'],
+ gam:['Gamma nach der Kompression.','> 1 hellt Schatten auf, < 1 dunkelt sie ab (kann schwache Korona schwarz drücken). Bereich 0,3–1,5 (bis v2.16: 0,8–3), typisch 0,6–1.'],
  bp:['Schwarzpunkt nach dem Radialausgleich, in linearen Einheiten.','Schneidet alles darunter ab. Mit „Himmel abziehen“ meist 0–0,01; große Werte machen den Übergang zum Hintergrund hart.'],
  sat:['Farbsättigung.','1 = gemessene Farbe, 0 = grau. Korona ist fast weiß, Protuberanzen rot.'],
  filterStaerke:['Anteil des Korona-Filters.','0 = aus, 1 = voll. NRGF/FNRGF wirken stark, 0,2–0,5 oft natürlicher.'],
