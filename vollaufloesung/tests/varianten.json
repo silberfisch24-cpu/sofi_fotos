@@ -4,7 +4,7 @@
   {"name": "gesamt", "gesamt": true, "maxPixel": 1200, "beschreibung": "Gesamtbild verkleinert"},
   {"name": "mondrand_oben", "winkelGrad": 90, "abstandR": 1.0, "halbeBreiteR": 0.12, "beschreibung": "Mondrand, Chromosphäre, Band/Ring am Rand"},
   {"name": "mondrand_rechts", "winkelGrad": 0, "abstandR": 1.0, "halbeBreiteR": 0.12, "beschreibung": "Mondrand quer zur Abplattung"},
-  {"name": "protuberanz", "winkelGrad": 180, "abstandR": 1.04, "halbeBreiteR": 0.12, "beschreibung": "große Protuberanz links (≈180°)"},
+  {"name": "protuberanz", "winkelGrad": 188, "abstandR": 1.08, "halbeBreiteR": 0.2, "beschreibung": "große Protuberanz links (≈188°, im Referenzlauf 12.12. vermessen)"},
   {"name": "innere_korona", "winkelGrad": 45, "abstandR": 1.6, "halbeBreiteR": 0.6, "beschreibung": "Übergang Zone A/B, Filtereinlauf"},
   {"name": "aeussere_korona", "winkelGrad": 0, "abstandR": 3.2, "halbeBreiteR": 1.0, "beschreibung": "Rauschen, Himmel, Schwarzpunkt"}
  ],
@@ -18,7 +18,7 @@
   {"name": "himmel_0", "beschreibung": "Himmel nicht abziehen", "setzen": {"parameter.himmel": 0}, "erwartung": "anders"},
   {"name": "mond_nicht_schwarz", "beschreibung": "Mondscheibe nicht schwarz", "setzen": {"ansicht.schwarzeMondscheibe": false}, "erwartung": "anders"},
   {"name": "nur_eine_serie", "beschreibung": "nur die bearbeitete Serie, keine Mittelung", "argumente": ["--serien", "keine"], "erwartung": "anders"},
-  {"name": "serien_median", "beschreibung": "Serien per Median statt Mittelwert", "setzen": {"ansicht.serienModus": "median"}, "erwartung": "anders"},
+  {"name": "serien_median", "beschreibung": "Serien per Median statt Mittelwert (bei 2 Serien ist der Median der Mittelwert, darum pixelgleich)", "setzen": {"ansicht.serienModus": "median"}, "erwartung": "gleich"},
   {"name": "zoneA_alle", "beschreibung": "alle 7 Bilder in Zone A (Rand/Protuberanzen)", "setzen": {"bilder.4.zoneA": true, "bilder.5.zoneA": true, "bilder.6.zoneA": true}, "erwartung": "anders"},
   {"name": "ev_minus_1", "beschreibung": "Belichtung −1 EV", "plus": {"parameter.ev": -1}, "erwartung": "anders"},
   {"name": "gamma_1", "beschreibung": "Gamma 1", "setzen": {"parameter.gam": 1}, "erwartung": "anders"},
