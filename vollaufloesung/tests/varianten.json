@@ -18,7 +18,7 @@
   {"name": "himmel_0", "beschreibung": "Himmel nicht abziehen", "setzen": {"parameter.himmel": 0}, "erwartung": "anders"},
   {"name": "mond_nicht_schwarz", "beschreibung": "Mondscheibe nicht schwarz", "setzen": {"ansicht.schwarzeMondscheibe": false}, "erwartung": "anders"},
   {"name": "nur_eine_serie", "beschreibung": "nur die bearbeitete Serie, keine Mittelung", "argumente": ["--serien", "keine"], "erwartung": "anders"},
-  {"name": "serien_median", "beschreibung": "Serien per Median statt Mittelwert (bei 2 Serien ist der Median der Mittelwert, darum pixelgleich)", "setzen": {"ansicht.serienModus": "median"}, "erwartung": "gleich"},
+  {"name": "serien_median", "beschreibung": "Serien per Median statt Mittelwert (gilt nur bei genau 2 Serien: Median = Mittelwert, darum pixelgleich; ab 3 Serien Erwartung auf anders setzen)", "setzen": {"ansicht.serienModus": "median"}, "erwartung": "gleich"},
   {"name": "zoneA_alle", "beschreibung": "alle 7 Bilder in Zone A (Rand/Protuberanzen)", "setzen": {"bilder.4.zoneA": true, "bilder.5.zoneA": true, "bilder.6.zoneA": true}, "erwartung": "anders"},
   {"name": "ev_minus_1", "beschreibung": "Belichtung −1 EV", "plus": {"parameter.ev": -1}, "erwartung": "anders"},
   {"name": "gamma_1", "beschreibung": "Gamma 1", "setzen": {"parameter.gam": 1}, "erwartung": "anders"},
