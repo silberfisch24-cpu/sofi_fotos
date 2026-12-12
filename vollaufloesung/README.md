@@ -153,6 +153,10 @@ Rechnung). Alle drei arbeiten auf L = ln(Y) und ändern die Farbe nicht (RGB · 
 Mondradien R angegeben, damit Tool und Skript bei verschiedener Auflösung dasselbe tun. Ringe liegen um die
 Sonnenmitte, die Mondscheibe bleibt. Ab Skript 1.6 blendet der Filter zwischen 0,98 R und R ein (vorher R bis 1,01 R:
 der hellste Ring direkt am Rand blieb ungefiltert und stand als gelber Saum vor der abgedunkelten Korona).
+Ab Skript 1.7 (Tool v2.20) bekommen Ringe, die der Mond nur teilweise anschneidet (Abplattung, Versatz Mond/Sonne),
+bei NRGF und FNRGF keine eigene Statistik mehr; Mittel und Streuung des ersten voll abgedeckten Rings gelten nach innen
+weiter. Vorher stand dort die Streuung des ganzen Rings (mit der Winkelabhängigkeit, an 9380–9386 etwa 8-mal zu groß),
+der Filter halbierte bis ≈ 1,03 R die Feinstruktur, und am Mondrand lag ein strukturloses Band mit scharfer Kante.
 
 Protuberanzen-Schutz (ab 1.6, im Tool „Protuberanzen schützen“, JSON `protSchutz`, Standard an): Wo das Verhältnis
 R/G zwischen 3 und 6 liegt (Korona ≈ 1,6, Protuberanzen 13–27, gemessen an 9380–9386), wird die Filterwirkung weich

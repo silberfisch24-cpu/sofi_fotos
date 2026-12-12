@@ -24,6 +24,8 @@ Ordnung k anschließend gedämpft (k ≤ K/2 voll, darüber Kosinus-Abfall 0,5·
 die Winkelabhängigkeit ausgeblendet: unter 60 % gültiger Sektoren nur der Mittelwert (Ordnung 0), zwischen 60 und
 90 % werden die Ordnungen ≥ 1 linear eingeblendet. Eine Fourier-Reihe auf einem Teilbogen schwingt sonst außerhalb
 der Daten auf, und ein harter Wechsel der Ordnung wäre als Kreisbogen im Bild zu sehen.
+Das gilt nur für Ringe außerhalb des ersten voll abgedeckten Rings. Ringe innerhalb davon (vom Mond angeschnitten) bekommen
+keine eigenen Werte, m und s werden vom ersten vollen Ring nach innen fortgesetzt (siehe _innen, ab Skript 1.7 / Tool v2.20).
 
 Hochpass nach Druckmüller (vereinfacht, adaptive Mehrskalen-Normierung im Sinne von Druckmüller 2009, ApJ 706, 1605):
 L wird in Bänder zerlegt, B_0 = L, B_k = Gauß_σk(L) (normierte Faltung, Mond ausgeblendet), σ = R·(0,015; 0,04;
@@ -145,6 +147,18 @@ def _geometrie(H, W, moon, sun):
     return md, r, th
 
 
+def _innen(sn):
+    """Index des ersten Rings mit voller Sektor-Abdeckung (≥ ABDECKUNG[1]). Ringe innerhalb davon schneidet der Mond nur
+    teilweise an (Abplattung bzw. Versatz Mond/Sonne: Ringe sind Kreise um die Sonnenmitte, die Statistik beginnt bei
+    1,01 R in der Ellipsen-Metrik). Sie bekommen keine eigenen Werte (NaN), m und s werden vom ersten vollen Ring nach
+    innen konstant fortgesetzt. Bis v2.19 / Skript 1.6 fiel ein solcher Ring unter 60 % Abdeckung auf Ordnung 0 zurück:
+    seine Streuung enthielt dann die ganze Winkelabhängigkeit (an 9380–9386 0,60 statt 0,07 je Sektor), die Glättung
+    über 5 Ringe trug sie bis ≈ 1,03 R nach außen, und der Filter drückte dort die Feinstruktur auf etwa die Hälfte:
+    strukturloses Band am Mondrand mit Kante bei ≈ 1,03–1,04 R."""
+    voll = np.nonzero((sn >= 3).mean(axis=1) >= ABDECKUNG[1])[0]
+    return int(voll[0]) if len(voll) else 0
+
+
 def _nrgf(L, V, r, th, R, art, K):
     """m(r,θ), s(r,θ) als Felder und m̄, s̄ (siehe Modulkopf)."""
     dr = R / 100.0
@@ -154,9 +168,16 @@ def _nrgf(L, V, r, th, R, art, K):
     n = np.bincount(bv, minlength=nb).astype(np.float64)
     s1 = np.bincount(bv, Lv, nb)
     s2 = np.bincount(bv, Lv * Lv, nb)
+    A = SEKTOREN
+    j = np.minimum(np.floor((th[V].astype(np.float64) + math.pi) / (2 * math.pi) * A).astype(np.int64), A - 1)
+    key = bv * A + j
+    sn = np.bincount(key, minlength=nb * A).reshape(nb, A)
+    innen = _innen(sn)
     with np.errstate(invalid='ignore', divide='ignore'):
         m0 = np.where(n >= 12, s1 / n, np.nan)
         sd0 = np.where(n >= 12, np.sqrt(np.maximum(s2 / n - m0 * m0, 0)), np.nan)
+    m0[:innen] = np.nan
+    sd0[:innen] = np.nan
     if not (K > 0 and art == 'fnrgf'):
         K = 0
     ncoef = 2 * K + 1
@@ -164,10 +185,6 @@ def _nrgf(L, V, r, th, R, art, K):
     CS = np.full((nb, ncoef), np.nan)
     CM[:, 0], CS[:, 0] = m0, sd0
     if K:
-        A = SEKTOREN
-        j = np.minimum(np.floor((th[V].astype(np.float64) + math.pi) / (2 * math.pi) * A).astype(np.int64), A - 1)
-        key = bv * A + j
-        sn = np.bincount(key, minlength=nb * A).reshape(nb, A)
         ss1 = np.bincount(key, Lv, nb * A).reshape(nb, A)
         ss2 = np.bincount(key, Lv * Lv, nb * A).reshape(nb, A)
         thj = -math.pi + (np.arange(A) + 0.5) * 2 * math.pi / A
@@ -180,7 +197,7 @@ def _nrgf(L, V, r, th, R, art, K):
         for k in range(1, K + 1):
             damp[2 * k - 1:2 * k + 1] = daempfung(k, K)
             ridge[2 * k - 1:2 * k + 1] = RIDGE * k * k
-        for i in range(nb):
+        for i in range(innen, nb):
             ok = sn[i] >= 3
             cov = ok.sum() / A
             if cov < ABDECKUNG[0]:
