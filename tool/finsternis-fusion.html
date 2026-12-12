@@ -1467,7 +1467,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.19';
+const VERSION='2.20';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -2002,16 +2002,24 @@ function kfNRGF(L,V,rr,th,w,h,R,K){
   const n=new Float64Array(nb),s1=new Float64Array(nb),s2=new Float64Array(nb);
   for(let i=0;i<P;i++)if(V[i]){const b=bin(i),l=L[i];n[b]++;s1[b]+=l;s2[b]+=l*l}
   const m0=new Float64Array(nb).fill(NaN),sd0=new Float64Array(nb).fill(NaN);
-  for(let b=0;b<nb;b++)if(n[b]>=12){m0[b]=s1[b]/n[b];sd0[b]=Math.sqrt(Math.max(s2[b]/n[b]-m0[b]*m0[b],0))}
+  /* Sektor-Statistik je Ring (auch für NRGF, dort nur für die Abdeckung gebraucht) */
+  const A=KF.SEK,sn=new Float64Array(nb*A),q1=new Float64Array(nb*A),q2=new Float64Array(nb*A);
+  for(let i=0;i<P;i++)if(V[i]){const j=Math.min(Math.floor((th[i]+Math.PI)/(2*Math.PI)*A),A-1),k=bin(i)*A+j,l=L[i];sn[k]++;q1[k]+=l;q2[k]+=l*l}
+  /* Erster Ring mit voller Sektor-Abdeckung (≥ KF.ABD[1]). Ringe innerhalb davon schneidet der Mond nur teilweise an
+     (Abplattung bzw. Versatz Mond/Sonne: Ringe sind Kreise um die Sonnenmitte, die Statistik beginnt bei 1,01 R in der
+     Ellipsen-Metrik). Sie bleiben NaN, kfSmooth setzt m und s vom ersten vollen Ring konstant nach innen fort. Bis v2.19
+     fiel ein solcher Ring unter 60 % Abdeckung auf Ordnung 0 zurück: seine Streuung enthielt die ganze
+     Winkelabhängigkeit (9380–9386: 0,60 statt 0,07 je Sektor), die Glättung über 5 Ringe trug sie bis ≈ 1,03 R hinaus,
+     und der Filter halbierte dort die Feinstruktur: strukturloses Band am Mondrand mit Kante bei ≈ 1,03–1,04 R. */
+  let innen=0;for(let b=0;b<nb;b++){let c=0;for(let j=0;j<A;j++)if(sn[b*A+j]>=3)c++;if(c/A>=KF.ABD[1]){innen=b;break}}
+  for(let b=innen;b<nb;b++)if(n[b]>=12){m0[b]=s1[b]/n[b];sd0[b]=Math.sqrt(Math.max(s2[b]/n[b]-m0[b]*m0[b],0))}
   const nc=2*K+1,CM=Array.from({length:nc},()=>new Float64Array(nb).fill(NaN)),CS=Array.from({length:nc},()=>new Float64Array(nb).fill(NaN));
   CM[0].set(m0);CS[0].set(sd0);
   if(K>0){
-    const A=KF.SEK,sn=new Float64Array(nb*A),q1=new Float64Array(nb*A),q2=new Float64Array(nb*A);
-    for(let i=0;i<P;i++)if(V[i]){const j=Math.min(Math.floor((th[i]+Math.PI)/(2*Math.PI)*A),A-1),k=bin(i)*A+j,l=L[i];sn[k]++;q1[k]+=l;q2[k]+=l*l}
     const X=[];for(let j=0;j<A;j++){const t=-Math.PI+(j+0.5)*2*Math.PI/A,row=[1];for(let k=1;k<=K;k++)row.push(Math.cos(k*t),Math.sin(k*t));X.push(row)}
     const dk=k=>k<=K/2?1:0.5*(1+Math.cos(Math.PI*(k-K/2)/(K/2+1)));/* untere Hälfte voll, obere Kosinus-Abfall */
     const damp=[1],ridge=[0];for(let k=1;k<=K;k++){damp.push(dk(k),dk(k));ridge.push(KF.RIDGE*k*k,KF.RIDGE*k*k)}
-    for(let b=0;b<nb;b++){
+    for(let b=innen;b<nb;b++){
       const js=[];for(let j=0;j<A;j++)if(sn[b*A+j]>=3)js.push(j);
       const cov=js.length/A;
       if(cov<KF.ABD[0]){if(isFinite(m0[b]))for(let c=1;c<nc;c++){CM[c][b]=0;CS[c][b]=0}continue}
