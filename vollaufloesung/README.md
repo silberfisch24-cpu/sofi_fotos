@@ -163,6 +163,19 @@ R/G zwischen 3 und 6 liegt (Korona ≈ 1,6, Protuberanzen 13–27, gemessen an 9
 bis auf 0 zurückgenommen, nur bis 1,3 R. Die Maske wird nicht aufgeweitet: Sonst bleibt ungefilterte Korona als
 heller Rand um die Protuberanz stehen.
 
+Himmel vor dem Filter (ab 1.8 / Tool 2.22, im Tool „Himmel vor dem Filter“, JSON `himmelVorFilter`, Standard aus):
+Ohne den Schalter wird der Himmel nach dem Filter am gefilterten Bild gemessen und abgezogen; der Filter normiert
+außen dann vor allem Himmel und dessen Rauschen (bei 3 R ≈ 80 % des Signals). Mit dem Schalter wird der Himmel je
+Kanal am ungefilterten Bild gemessen (gleiche Stelle: dunkelster Ring ab 2 R), mit „Himmel abziehen“ skaliert und
+vor dem Filter abgezogen, mit weichem Boden je Kanal hs = ½·(x + √(x² + ε²)), ε = 2σ. σ ist das Pixelrauschen im
+Himmelsring (Grün, Differenzen über 0,02 R, 1,4826·MAD/√2) in der Auflösung, die gefiltert wird. Ein harter Boden
+max(x, ε) setzte ≈ 98 % der Himmelspixel auf genau ε (Ringstreuung 0 außen, Kante). Die Entwicklung zieht danach
+nichts mehr ab; der Radialausgleich bleibt am abgezogenen Himmel begrenzt. Protokoll: `himmelVorFilter` mit
+Himmel, σ, ε und σ umgerechnet auf R = 100 px. Hinweise: Derselbe Reglerwert zieht weniger ab, weil der Himmel vor dem
+Filter 3–4× dunkler gemessen wird; der Hintergrund wird nicht von selbst schwarz (der Filter hebt auch den Rauschboden
+an), schwarz über den Schwarzpunkt. Der Außenbereich hängt bei aktivem Filter von der Auflösung ab (s(r) ist dort
+überwiegend Rauschen), die Tool-Vorschau zeigt außen also nicht genau das Ergebnis in voller Auflösung.
+
 | Filter | Rechnung | Einstellungen |
 |--------|----------|---------------|
 | NRGF (Morgan, Habbal & Woo 2006) | je Ring (Breite R/100) Mittel m(r) und Streuung s(r) von L; L_f = m̄ + s̄·(L − m)/s, m̄ = m(1,25 R), s̄ = Median s(r) | Stärke (Mischung mit dem Original) |
@@ -220,7 +233,7 @@ Pixel dadurch von 27 841 auf 36 868.
 |------|--------|----------|
 | rawpy-Pipeline linear, Weißpunkt | `python tests/rawpy_linear_check.py IMG_9380.CR3` | 90D: Abweichung ≤ 1 Digit (voll), ≤ 1,5 Digit (halb), Achsenabschnitt ≤ 1 Digit; alle 17544 gesättigten Rohpixel als Clip markiert |
 | Synthetische Regression | `python tests/regression_synthetik.py [Arbeitsordner]` | 3 Serien, Drehung 0/0,6/1,2°, Streulicht in Serie 3; Versätze ≤ 0,18 px, Mond ≤ 0,04 px, Belichtung ≤ 0,7 %, Registrierung ≤ 0,21 px, Serie 3 ausgelassen |
-| Korona-Filter | `python tests/korona_vergleich.py [Ordner von tests/tool_korona.js]` | NRGF macht ein radiales Profil flach (Ringmittel ±0,001), FNRGF entfernt cos 2θ (0,50 → 0,005), Hochpass gleicht Strahlkontraste an (8,8 → 3,2); Tool = Skript bei gleicher Eingabe: \|ln(Tool/Skript)\| ≤ 2·10⁻⁶ |
+| Korona-Filter | `python tests/korona_vergleich.py [Ordner von tests/tool_korona.js]` | NRGF macht ein radiales Profil flach (Ringmittel ±0,001), FNRGF entfernt cos 2θ (0,50 → 0,005), Hochpass gleicht Strahlkontraste an (8,8 → 3,2); Tool = Skript bei gleicher Eingabe: \|ln(Tool/Skript)\| ≤ 2·10⁻⁶; mit Himmel vor dem Filter (FNRGF) Himmel, σ, ε ≤ 10⁻³ relativ, Ergebnis 99 % ≤ 10⁻⁶ |
 | Objektiv und Farbversatz | `python tests/objektiv_test.py` | Vignettierung und Farbquerfehler gleich lensfun; LCP-Leser (auch Hochformat); synthetisches Bayer-Mosaik mit bekanntem Versatz: gemessen ≤ 0,08 px daneben, nach Korrektur ≤ 0,16 px Rest |
 | Tool gegen Skript | `python tests/vergleich_tool.py <tool-HDR> <skript_linear32.tif> <parameter.json>` | echte CR3 (2 Serien, Skript voll, Tool 1400 px), mediane Abweichung der Helligkeit: Rand 0,75 %, innere Korona 0,46 %, mittlere 0,58 %, äußere 0,95 %; Farbe log(R/G), log(B/G) je ≤ 0,16 % |
 
