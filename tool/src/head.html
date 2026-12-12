@@ -40,6 +40,8 @@ select,input[type=text],input[type=number],input.num{background:var(--field);bor
 #ov{pointer-events:none}
 #hov{display:none;pointer-events:none;outline:2px solid var(--accent);outline-offset:-2px}
 #ov.pick{pointer-events:auto;cursor:crosshair}
+#wrap.px #cv,#wrap.px #hov{image-rendering:pixelated}
+#stage.pan,#stage.pan #ov.pick{cursor:grab}#stage.panning,#stage.panning #ov.pick{cursor:grabbing}
 .spin{width:11px;height:11px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite;flex:none}
 @keyframes sp{to{transform:rotate(360deg)}}
 .side{grid-row:2/4;overflow-y:auto;overflow-x:hidden;background:var(--panel);scrollbar-width:thin;white-space:nowrap}
@@ -119,7 +121,7 @@ a.dl{color:var(--accent)}
       <button data-view="frame" aria-pressed="false">Einzelbild</button>
       <button data-view="align" aria-pressed="false">Ausrichtung</button>
     </div>
-    <label>Zoom <select id="zoom"><option value="fit">Einpassen</option><option value="1">100 %</option><option value="2">200 %</option></select></label>
+    <label title="Mausrad oder Pinch über dem Bild: zoomen um den Mauszeiger. Leertaste + Ziehen oder mittlere Maustaste: verschieben. Doppelklick: Einpassen ↔ 100 %. 100 % = ein Pixel der Arbeitsauflösung auf einem Bildschirmpixel (auch bei Windows-Skalierung); RAW-Pixel zeigt erst die volle Auflösung.">Zoom <select id="zoom"><option value="fit">Einpassen</option><option value="0.5">50 %</option><option value="1">100 %</option><option value="2">200 %</option><option value="4">400 %</option><option value="8">800 %</option><option id="zcust" value="" hidden></option></select></label>
     <label><input type="checkbox" id="guides" checked> Hilfslinien</label>
     <label title="Fusion und Entwicklung auf der Grafikkarte rechnen (WebGPU)"><input type="checkbox" id="usegpu" checked> <span class="badge" id="gpuinfo">…</span></label>
     <label title="Erklärtexte in den Bedienfeldern einblenden"><input type="checkbox" id="helpt"> Hilfe</label>
@@ -234,7 +236,7 @@ a.dl{color:var(--accent)}
     <dt>Zonen</dt><dd>Färbt jedes Pixel nach dem Bild, das am stärksten beiträgt (Farbe wie in der Bildtabelle). Zeigt, wo kurze und lange Belichtungen wirken und wo Übergänge liegen.</dd>
     <dt>Einzelbild</dt><dd>Das in der Tabelle unter „Ansicht“ gewählte Bild, auf die Referenz skaliert und gleich entwickelt.</dd>
     <dt>Ausrichtung</dt><dd>Rot = Referenzbild, Cyan = gewähltes Bild (Graustufen). Deckungsgleich ergibt Grau; Farbsäume zeigen Versatz.</dd>
-    <dt>Zoom, Hilfslinien</dt><dd>Einpassen/100 %/200 %. Hilfslinien: Mondrand, Zonengrenzen, Sonnenmitte.</dd>
+    <dt>Zoom, Hilfslinien</dt><dd>Zoom: Auswahlliste (Einpassen, 50–800 %), Mausrad oder Trackpad-Pinch über dem Bild zoomt um den Mauszeiger, Rauszoomen endet bei Einpassen. Verschieben mit Leertaste + Ziehen oder mittlerer Maustaste; Doppelklick wechselt Einpassen ↔ 100 %. 100 % heißt: ein Pixel der Arbeitsauflösung auf einem Bildschirmpixel, auch bei Windows-Skalierung 125 %; ab 200 % werden Pixel scharf (ohne Glättung) gezeigt. Zoom ist reine Anzeige und ändert weder Rechnung, Histogramm noch Export. Für RAW-Pixel die Arbeitsauflösung erhöhen bzw. die volle Auflösung exportieren. Hilfslinien: Mondrand, Zonengrenzen, Sonnenmitte.</dd>
     <dt>GPU</dt><dd>Fusion und Entwicklung per WebGPU; aus = Prozessor (gleiches Ergebnis, langsamer). Das Feld zeigt die erkannte Grafikkarte.</dd>
     <dt>Hilfe</dt><dd>Blendet kurze Erklärtexte in den Bedienfeldern ein. ▤ (Taste Tab) blendet die Leisten aus.</dd>
     <dt>Status</dt><dd>Laufende Rechnung mit Fortschrittsbalken; Einzelheiten im Info-Feld.</dd>

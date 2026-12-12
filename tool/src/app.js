@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.20';
+const VERSION='2.21';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -1570,12 +1570,56 @@ function initDrag(){
     el.addEventListener('dblclick',()=>{delete S.side[key];save();layoutCanvas()});
   }
 }
+/* ---------- Ansicht: Zoom und Verschieben (v2.21) ----------
+   Reine Anzeige: ändert nur die CSS-Größe von #wrap und die Scrollposition von #stage, nie die Bilddaten,
+   die Entwicklung oder das Histogramm. S.zoom ist 'fit' (Einpassen) oder z = Gerätepixel je Arbeitspixel,
+   d. h. 100 % zeigt ein Pixel der Arbeitsauflösung auf genau einem Bildschirmpixel, auch bei Windows-Skalierung
+   125 % (devicePixelRatio 1,25: CSS-Größe = z/DPR). RAW-Pixel zeigt das erst die spätere Lupe.
+   S.viewC = Bildpunkt (relativ 0…1) in der Bühnenmitte; er bleibt bei Größenänderungen der Bühne erhalten. */
+const ZMAX=8;
+const zDpr=()=>window.devicePixelRatio||1;
+function fitScale(){const st=$('#stage');return Math.min((st.clientWidth-2)/S.W,(st.clientHeight-2)/S.H)}
 function layoutCanvas(){
   fitSides();
   if(!S.W)return;
-  const st=$('#stage');let d;
-  if(S.zoom==='fit')d=Math.min((st.clientWidth-2)/S.W,(st.clientHeight-2)/S.H);else d=Number(S.zoom);
+  /* neue Arbeitsauflösung/andere Bildgröße: Zoom so umrechnen, dass derselbe Ausschnitt sichtbar bleibt */
+  if(S.zoomW&&S.zoomW!==S.W&&S.zoom!=='fit')S.zoom=clamp(Number(S.zoom)*S.zoomW/S.W,0.05,ZMAX);
+  S.zoomW=S.W;
+  const d=S.zoom==='fit'?fitScale():Number(S.zoom)/zDpr();
   S.disp=d;wrap.style.width=Math.round(S.W*d)+'px';wrap.style.height=Math.round(S.H*d)+'px';
+  /* ab 2 Gerätepixeln je Arbeitspixel Pixel scharf zeigen statt interpolieren (Overlay bleibt glatt) */
+  wrap.classList.toggle('px',d*zDpr()>=2-1e-6);
+  if(S.zoom!=='fit'&&S.viewC)applyCenter();
+  syncZoomSel();
+}
+/* Bildpunkt (relativ) in der Bühnenmitte bzw. unter einer Bildschirmposition */
+function relAt(x,y){const rc=wrap.getBoundingClientRect();return [(x-rc.left)/rc.width,(y-rc.top)/rc.height]}
+function stageMid(){const st=$('#stage'),sr=st.getBoundingClientRect();return [sr.left+st.clientLeft+st.clientWidth/2,sr.top+st.clientTop+st.clientHeight/2]}
+function applyCenter(){
+  const st=$('#stage'),rc=wrap.getBoundingClientRect(),[mx,my]=stageMid();
+  st.scrollLeft+=rc.left+S.viewC[0]*rc.width-mx;st.scrollTop+=rc.top+S.viewC[1]*rc.height-my;
+  S.progScroll=[st.scrollLeft,st.scrollTop];
+}
+/* Zoom setzen; der Bildpunkt unter (ax,ay) bleibt an seiner Bildschirmstelle (Standard: Bühnenmitte) */
+function setZoom(z,ax,ay,snap){
+  if(!S.W)return;
+  if(ax==null)[ax,ay]=stageMid();
+  const [u,v]=relAt(ax,ay),[mx,my]=stageMid();
+  /* snap (Mausrad): Rauszoomen endet bei Einpassen; Auswahlliste/Doppelklick setzen den Wert exakt */
+  if(z!=='fit'){z=clamp(z,0.05,ZMAX);if(snap&&z<=fitScale()*zDpr()*1.0001)z='fit'}
+  S.zoom=z;
+  if(z==='fit')S.viewC=null;
+  else{const d=z/zDpr();S.viewC=[u-(ax-mx)/(S.W*d),v-(ay-my)/(S.H*d)]}
+  layoutCanvas();drawOverlay();
+}
+function syncZoomSel(){
+  const sel=$('#zoom');if(!sel)return;
+  const v=S.zoom==='fit'?'fit':String(Math.round(Number(S.zoom)*1000)/1000);
+  let o=[...sel.options].find(o=>o.value===v);
+  const cu=$('#zcust');
+  if(!o){cu.value=v;cu.textContent=Math.round(Number(S.zoom)*100)+' %';cu.hidden=false;o=cu}
+  else if(o!==cu)cu.hidden=true;
+  sel.value=o.value;
 }
 function rampFrame(i,sc){
   const f=S.frames[i],w=Math.ceil(S.W/sc),h=Math.ceil(S.H/sc),ex=exps(),inv=Math.max(...ex)/ex[i],out=new Float32Array(w*h*3),al=f.al,valid=new Uint8Array(w*h);
@@ -2218,7 +2262,39 @@ $('#serlist').addEventListener('change',e=>{const i=e.target.dataset.s;if(i==nul
 $('#serlist').addEventListener('click',e=>{const i=e.target.dataset.sedit;if(i==null)return;loadSeriesInteractive(+i)});
 document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>{
   S.view=b.dataset.view;document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-pressed',x===b));request('tone',1)}));
-$('#zoom').addEventListener('change',e=>{S.zoom=e.target.value;layoutCanvas();drawOverlay()});
+$('#zoom').addEventListener('change',e=>{const v=e.target.value;setZoom(v==='fit'?'fit':Number(v))});
+/* Mausrad/Trackpad-Pinch über dem Bild zoomt um den Mauszeiger; Rad über den Leisten bleibt unberührt */
+$('#stage').addEventListener('wheel',e=>{
+  if(!S.W)return;e.preventDefault();
+  const dy=e.deltaY*(e.deltaMode===1?33:e.deltaMode===2?400:1);
+  const z0=S.zoom==='fit'?fitScale()*zDpr():Number(S.zoom);
+  setZoom(z0*Math.pow(1.25,-clamp(dy,-300,300)/100),e.clientX,e.clientY,1);
+},{passive:false});
+/* Verschieben: Leertaste + Ziehen oder mittlere Maustaste */
+{
+  const st=$('#stage'),typing=()=>{const t=document.activeElement;return !!t&&t!==document.body&&!st.contains(t)};/* Fokus in Feld, Regler oder Knopf: Leertaste gehört dem Element */
+  let space=false,drag=null,moved=false;
+  addEventListener('keydown',e=>{if(e.code==='Space'&&!typing()&&S.W){e.preventDefault();if(!space){space=true;st.classList.add('pan')}}});
+  addEventListener('keyup',e=>{if(e.code==='Space'){space=false;st.classList.remove('pan')}});
+  addEventListener('blur',()=>{space=false;st.classList.remove('pan')});
+  st.addEventListener('pointerdown',e=>{
+    if(!(e.button===1||(e.button===0&&space)))return;
+    e.preventDefault();e.stopPropagation();st.setPointerCapture(e.pointerId);
+    drag=[e.clientX,e.clientY,st.scrollLeft,st.scrollTop];moved=false;st.classList.add('panning');
+  },true);
+  st.addEventListener('pointermove',e=>{if(!drag)return;moved=true;st.scrollLeft=drag[2]-(e.clientX-drag[0]);st.scrollTop=drag[3]-(e.clientY-drag[1])});
+  const end=()=>{if(!drag)return;drag=null;st.classList.remove('panning')};
+  st.addEventListener('pointerup',end);st.addEventListener('pointercancel',end);
+  /* Windows-Autoscroll der mittleren Taste unterdrücken; Klick nach Verschieben nicht als Mond-Klick werten */
+  st.addEventListener('mousedown',e=>{if(e.button===1)e.preventDefault()});
+  st.addEventListener('click',e=>{if(moved){moved=false;e.stopPropagation();e.preventDefault()}},true);
+  st.addEventListener('scroll',()=>{
+    const p=S.progScroll;if(p&&Math.abs(p[0]-st.scrollLeft)<1&&Math.abs(p[1]-st.scrollTop)<1)return;
+    S.progScroll=null;if(S.zoom!=='fit'&&S.W){const [mx,my]=stageMid();S.viewC=relAt(mx,my)}
+  });
+  /* Doppelklick: Einpassen ↔ 100 % an der Klickstelle (nicht beim Mond-Anklicken) */
+  st.addEventListener('dblclick',e=>{if(S.pick||!S.W||!wrap.contains(e.target))return;setZoom(S.zoom==='fit'?1:'fit',e.clientX,e.clientY)});
+}
 $('#guides').addEventListener('change',drawOverlay);
 $('#black').addEventListener('change',()=>{if(S.p.filterArt!=='aus')request('filter',1);else request('tone',1)});
 $('#pick').addEventListener('click',()=>$('#file').click());
