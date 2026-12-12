@@ -305,6 +305,121 @@ def combine_block(out, rB, ser, cov, mcx, mcy, mcr, y_off, d0, d1, cx, cy, R, cp
                     out[yy, x, c] += bc * (m - rB[yy, x, c])
 
 
+# ---------------------------------------------------------------- Serien: Kappa-Sigma (v1.8)
+# c(n): Kehrwert des Erwartungswerts der MAD (um den Stichproben-Median, gerade n: Mittel der beiden mittleren)
+# von n normalverteilten Werten mit σ = 1, für n = 3 … 32 (Monte-Carlo, 4·10⁶ Pixel je n). s = c(n)·MAD ist dann
+# im Mittel σ; über n > 32 bleibt der letzte Wert (Grenzwert 1,4826 wird erst bei sehr großem n erreicht).
+# Dieselbe Tabelle steht im Tool (app.js KAPPA_CN).
+KAPPA_CN = np.array([2.204, 2.017, 1.804, 1.764, 1.687, 1.672, 1.633, 1.624, 1.601, 1.596, 1.581, 1.577, 1.566, 1.564,
+                     1.556, 1.553, 1.547, 1.546, 1.540, 1.539, 1.535, 1.534, 1.531, 1.530, 1.527, 1.526, 1.524, 1.523,
+                     1.521, 1.520])
+
+
+@njit(inline='always', cache=True)
+def _median_n(t, n):
+    """Median der ersten n Werte (t wird sortiert), gerade n: Mittel der beiden mittleren (wie np.median)."""
+    a = np.sort(t[:n])
+    return a[n >> 1] if (n & 1) else 0.5 * (a[n // 2 - 1] + a[n // 2])
+
+
+@njit(inline='always', cache=True)
+def _gather(rB, ser, cov, mcx, mcy, mcr, yy, x, y, d0, offs, vals, Ys, ids):
+    """Werte eines Pixels sammeln wie in combine_block: Referenz (Zone B) + Serien mit Abdeckung außerhalb ihres
+    Mondkreises. Ys = Luminanz minus additiver Serien-Versatz (nur für die Entscheidung)."""
+    vals[0] = rB[yy, x, 0]; vals[1] = rB[yy, x, 1]; vals[2] = rB[yy, x, 2]
+    Ys[0] = 0.2126 * vals[0] + 0.7152 * vals[1] + 0.0722 * vals[2] - offs[0]
+    ids[0] = 0
+    cnt = 1
+    for s in range(ser.shape[0]):
+        if cov[s, yy, x] == 0:
+            continue
+        if math.hypot(x - mcx[s], y - mcy[s]) < mcr[s] * (1 + d0):
+            continue
+        r = ser[s, yy, x, 0]; g = ser[s, yy, x, 1]; b = ser[s, yy, x, 2]
+        vals[cnt * 3] = r; vals[cnt * 3 + 1] = g; vals[cnt * 3 + 2] = b
+        Ys[cnt] = 0.2126 * r + 0.7152 * g + 0.0722 * b - offs[s + 1]
+        ids[cnt] = s + 1
+        cnt += 1
+    return cnt
+
+
+@njit(parallel=True, cache=True)
+def kappa_mad_block(sraw, rB, ser, cov, mcx, mcy, mcr, y_off, d0, d1, cx, cy, R, cphi, sphi, iq, offs, cn):
+    """Pass 1: je Pixel in Zone B s = c(n)·MAD der versatzbereinigten Luminanzen; NaN, wenn n < 3 oder außerhalb."""
+    bh, W, _ = rB.shape
+    ns = ser.shape[0]
+    for yy in prange(bh):
+        y = yy + y_off
+        vals = np.empty((ns + 1) * 3); Ys = np.empty(ns + 1); ids = np.empty(ns + 1, np.int64); dv = np.empty(ns + 1)
+        for x in range(W):
+            sraw[yy, x] = np.nan
+            d = (moon_dist(x, y, cx, cy, cphi, sphi, iq) - R) / R
+            if sstep(d0, d1, d) <= 0:
+                continue
+            n = _gather(rB, ser, cov, mcx, mcy, mcr, yy, x, y, d0, offs, vals, Ys, ids)
+            if n < 3:
+                continue
+            m = _median_n(Ys.copy(), n)
+            for q in range(n):
+                dv[q] = abs(Ys[q] - m)
+            sraw[yy, x] = cn[min(n, cn.shape[0] + 2) - 3] * _median_n(dv, n)
+
+
+@njit(parallel=True, cache=True)
+def kappa_block(out, rB, ser, cov, mcx, mcy, mcr, y_off, d0, d1, cx, cy, R, cphi, sphi, iq, offs, sig, kap, rej, tot):
+    """Pass 2: Kappa-Sigma-Mittelung in Zone B. σ = gepoolte Karte sig (Kastenmittel von c(n)·MAD).
+    Runde 1: Zentrum = Median, Runde 2: Zentrum = Mittel der Überlebenden aus Runde 1; verworfen wird, wer
+    |Y − Versatz − Zentrum| > κ·σ. Bleiben weniger als ceil(n/2), zählen alle. Ergebnis = Mittel der Original-RGB
+    der Überlebenden: Wird nichts verworfen, ist es exakt der Mittelwert wie in combine_block (n < 3 ebenso).
+    rej/tot[yy, i]: Verwerfungen / Beiträge je Zeile und Quelle (0 = bearbeitete Serie, i = weitere Serie i−1)."""
+    bh, W, _ = out.shape
+    ns = ser.shape[0]
+    for yy in prange(bh):
+        y = yy + y_off
+        vals = np.empty((ns + 1) * 3); Ys = np.empty(ns + 1); ids = np.empty(ns + 1, np.int64); keep = np.empty(ns + 1, np.bool_)
+        for x in range(W):
+            d = (moon_dist(x, y, cx, cy, cphi, sphi, iq) - R) / R
+            bc = sstep(d0, d1, d)
+            if bc <= 0:
+                continue
+            n = _gather(rB, ser, cov, mcx, mcy, mcr, yy, x, y, d0, offs, vals, Ys, ids)
+            if n < 2:
+                continue
+            for q in range(n):
+                keep[q] = True
+            s = sig[yy, x]
+            if n >= 3 and s > 0 and math.isfinite(s):
+                lim = kap * s
+                cen = _median_n(Ys.copy(), n)
+                for _ in range(2):
+                    k = 0
+                    for q in range(n):
+                        keep[q] = abs(Ys[q] - cen) <= lim
+                        if keep[q]:
+                            k += 1
+                    if k < (n + 1) // 2:
+                        for q in range(n):
+                            keep[q] = True
+                        break
+                    cen = 0.0
+                    for q in range(n):
+                        if keep[q]:
+                            cen += Ys[q]
+                    cen /= k
+            k = 0
+            mr = 0.0; mg = 0.0; mb = 0.0
+            for q in range(n):
+                tot[yy, ids[q]] += 1
+                if keep[q]:
+                    k += 1
+                    mr += vals[q * 3]; mg += vals[q * 3 + 1]; mb += vals[q * 3 + 2]
+                else:
+                    rej[yy, ids[q]] += 1
+            out[yy, x, 0] += bc * (mr / k - rB[yy, x, 0])
+            out[yy, x, 1] += bc * (mg / k - rB[yy, x, 1])
+            out[yy, x, 2] += bc * (mb / k - rB[yy, x, 2])
+
+
 # ---------------------------------------------------------------- Serien registrieren
 @njit(parallel=True, cache=True)
 def lum_log(rgb, L):

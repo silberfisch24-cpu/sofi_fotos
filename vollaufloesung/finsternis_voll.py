@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.7'
+VERSION = '1.8'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)
@@ -1161,6 +1161,78 @@ def write_preview(path, img16, maxdim=2400):
     open(path, 'wb').write(png)
 
 
+# ====================================================================== Kappa-Sigma (v1.8)
+KAPPA_BOX = 4  # Radius des Kastens für die σ-Karte in Arbeitspixeln des Tools (Skript: ×F)
+KAPPA_VERSATZ = (1.5, 3.0)  # Ring für den additiven Serien-Versatz: (md − R)/R, also 2,5–4 R vom Mondmittelpunkt
+
+
+def kappa_offsets(ref_B, done, moon, step):
+    """Additiver Versatz je Serie gegen die bearbeitete Serie (Luminanz, Median von Y_s − Y_ref im Ring 2,5–4 R).
+    Der Himmel ändert sich zwischen den Serien (an C2/C3 stark); ohne Bereinigung würde κσ in der äußeren Korona
+    ganze Serien verwerfen. Der Versatz geht nur in die Entscheidung ein, nicht in den Mittelwert."""
+    H, W, _ = ref_B.shape
+    cx, cy, R, c, sn, iq = moon_args(moon)
+    ys, xs = np.mgrid[0:H:step, 0:W:step]
+    dx, dy = xs - cx, ys - cy
+    u, v = dx * c + dy * sn, (-dx * sn + dy * c) * iq
+    d = (np.sqrt(u * u + v * v) - R) / R
+    sel = (d >= KAPPA_VERSATZ[0]) & (d <= KAPPA_VERSATZ[1])
+    wY = np.array([0.2126, 0.7152, 0.0722], np.float32)
+    yr = ref_B[ys[sel], xs[sel]] @ wY
+    out = [0.0]
+    for dd in done:
+        ok = dd['cov'][ys[sel], xs[sel]] > 0
+        ys_ = dd['rgb'][ys[sel][ok], xs[sel][ok]] @ wY
+        out.append(float(np.median(ys_ - yr[ok])) if ok.sum() >= 100 else 0.0)
+    return np.array(out, np.float64)
+
+
+def box_mean_valid(a, r):
+    """Kastenmittel (2r+1)² über die endlichen Werte von a; Rand wie außerhalb = ungültig (gleich im Tool)."""
+    from scipy import ndimage
+    ok = np.isfinite(a)
+    num = ndimage.uniform_filter(np.where(ok, a, 0).astype(np.float64), 2 * r + 1, mode='constant', cval=0.0)
+    den = ndimage.uniform_filter(ok.astype(np.float64), 2 * r + 1, mode='constant', cval=0.0)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        return np.where(den > 1e-9, num / den, np.nan).astype(np.float32)
+
+
+def kappa_combine(K, hdr, ref_B, done, moon, p, mcx, mcy, mcr, bh, kap, F):
+    """Serien in Zone B per Kappa-Sigma mitteln (blockweise, Serien bleiben im Memmap-Cache). Gibt Protokolldaten zurück."""
+    H, W, _ = hdr.shape
+    t0 = time.time()
+    cx, cy, R, c, sn, iq = moon_args(moon)
+    offs = kappa_offsets(ref_B, done, moon, max(2, int(round(F))))
+    sraw = np.full((H, W), np.nan, np.float32)
+    for y0 in range(0, H, bh):
+        y1 = min(H, y0 + bh)
+        ser = np.stack([d['rgb'][y0:y1] for d in done])
+        cov = np.stack([d['cov'][y0:y1] for d in done])
+        K.kappa_mad_block(sraw[y0:y1], ref_B[y0:y1], ser, cov, mcx, mcy, mcr, y0, p['d0'], p['d1'], cx, cy, R, c, sn, iq, offs, K.KAPPA_CN)
+    rbox = max(1, int(round(KAPPA_BOX * F)))
+    sig = box_mean_valid(sraw, rbox)
+    del sraw
+    ns = len(done) + 1
+    rej = np.zeros(ns, np.int64)
+    tot = np.zeros(ns, np.int64)
+    for y0 in range(0, H, bh):
+        y1 = min(H, y0 + bh)
+        ser = np.stack([d['rgb'][y0:y1] for d in done])
+        cov = np.stack([d['cov'][y0:y1] for d in done])
+        rj = np.zeros((y1 - y0, ns), np.int64)
+        tt = np.zeros((y1 - y0, ns), np.int64)
+        K.kappa_block(hdr[y0:y1], ref_B[y0:y1], ser, cov, mcx, mcy, mcr, y0, p['d0'], p['d1'], cx, cy, R, c, sn, iq, offs, sig[y0:y1], kap, rj, tt)
+        rej += rj.sum(0)
+        tot += tt.sum(0)
+    names = ['bearbeitete Serie'] + [d['name'] for d in done]
+    frac = [float(rej[i] / tot[i]) if tot[i] else 0.0 for i in range(ns)]
+    for i in range(ns):
+        hinweis = '  ← auffällig viele' if frac[i] > 0.05 else ''
+        log(f'  {names[i]}: Versatz {offs[i]:+.6f}, verworfen {100 * frac[i]:.2f} %{hinweis}')
+    log(f'  Kappa-Sigma κ = {kap:g}, σ-Kasten ±{rbox} px: {time.time() - t0:.1f} s')
+    return {'kappa': kap, 'kastenRadiusPx': rbox, 'serien': [{'name': names[i], 'versatzY': float(offs[i]), 'verworfenAnteil': frac[i]} for i in range(ns)]}
+
+
 # ====================================================================== Hauptprogramm
 def main():
     ap = argparse.ArgumentParser(description='Finsternis-Fusion in voller Auflösung (Parameter aus dem Browser-Tool).')
@@ -1172,7 +1244,9 @@ def main():
     ap.add_argument('--demosaik', default='AHD', choices=['AHD', 'DCB', 'DHT', 'AAHD', 'VNG', 'PPG', 'LINEAR'], help='Demosaik-Verfahren (nur volle Auflösung)')
     ap.add_argument('--serien', choices=['json', 'alle', 'keine'], default='json',
                     help='json = wie im Tool gewählt, alle = alle Serien (Streulicht-Serien fliegen raus), keine = nur die bearbeitete Serie')
-    ap.add_argument('--mittelung', choices=['json', 'mittel', 'median'], default='json')
+    ap.add_argument('--mittelung', choices=['json', 'mittel', 'median', 'kappa'], default='json',
+                    help='Kombination der Serien in Zone B: mittel, median oder kappa (Kappa-Sigma, ab 3 Werten je Pixel)')
+    ap.add_argument('--kappa', type=float, default=None, help='κ für --mittelung kappa (Standard: JSON parameter.serienKappa, sonst 3)')
     ap.add_argument('--mondkante', type=float, default=1.5, help='Weiche Kante der schwarzen Mondscheibe in Pixeln (Standard 1,5)')
     ap.add_argument('--neu-ausrichten', action='store_true', help='Versätze nicht aus dem JSON übernehmen, sondern neu suchen')
     ap.add_argument('--threads', type=int, default=os.cpu_count() or 4)
@@ -1214,6 +1288,8 @@ def main():
     black = ansicht.get('schwarzeMondscheibe', True)
     comb_mode = a.mittelung if a.mittelung != 'json' else ansicht.get('serienModus', 'mean')
     comb_mode = {'mittel': 'mean'}.get(comb_mode, comb_mode)
+    if comb_mode not in ('mean', 'median', 'kappa'):
+        comb_mode = 'mean'
 
     # Dateien der bearbeiteten Serie und der übrigen Serien
     bilder = J['bilder']
@@ -1343,17 +1419,22 @@ def main():
     # ---------------- Serien mitteln
     hdr = ref_out
     if done:
-        log(f'{len(done)} weitere Serie(n) in Zone B mitteln ({"Median" if comb_mode == "median" else "Mittelwert"}) …')
+        mname = {'median': 'Median', 'kappa': 'Kappa-Sigma'}.get(comb_mode, 'Mittelwert')
+        log(f'{len(done)} weitere Serie(n) in Zone B mitteln ({mname}) …')
         cx, cy, R, c, sn, iq = moon_args(moon)
         mcx = np.array([d['mc']['cx'] for d in done])
         mcy = np.array([d['mc']['cy'] for d in done])
         mcr = np.array([d['mc']['r'] for d in done])
         bh = max(64, int(2e8 // (W * 3 * 4 * (len(done) + 2))))
-        for y0 in range(0, H, bh):
-            y1 = min(H, y0 + bh)
-            ser = np.stack([d['rgb'][y0:y1] for d in done])
-            cov = np.stack([d['cov'][y0:y1] for d in done])
-            K.combine_block(hdr[y0:y1], ref_B[y0:y1], ser, cov, mcx, mcy, mcr, y0, p['d0'], p['d1'], cx, cy, R, c, sn, iq, comb_mode == 'median')
+        if comb_mode == 'kappa':
+            kap = float(a.kappa if a.kappa is not None else (p.get('serienKappa') or 3.0))
+            prot['kappa'] = kappa_combine(K, hdr, ref_B, done, moon, p, mcx, mcy, mcr, bh, kap, F)
+        else:
+            for y0 in range(0, H, bh):
+                y1 = min(H, y0 + bh)
+                ser = np.stack([d['rgb'][y0:y1] for d in done])
+                cov = np.stack([d['cov'][y0:y1] for d in done])
+                K.combine_block(hdr[y0:y1], ref_B[y0:y1], ser, cov, mcx, mcy, mcr, y0, p['d0'], p['d1'], cx, cy, R, c, sn, iq, comb_mode == 'median')
     ref_B = None
 
     # ---------------- Entwicklung

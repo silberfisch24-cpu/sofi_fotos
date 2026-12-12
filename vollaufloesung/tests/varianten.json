@@ -23,6 +23,9 @@
   {"name": "ev_minus_1", "beschreibung": "Belichtung −1 EV", "plus": {"parameter.ev": -1}, "erwartung": "anders"},
   {"name": "gamma_1", "beschreibung": "Gamma 1", "setzen": {"parameter.gam": 1}, "erwartung": "anders"},
   {"name": "objektiv_aus", "beschreibung": "ohne Objektivprofil (Vignettierung, Querfarbfehler)", "argumente": ["--objektiv", "aus"], "erwartung": "anders"},
-  {"name": "farbversatz_aus", "beschreibung": "ohne Farbversatz-Korrektur (Dispersion)", "argumente": ["--farbversatz", "aus"], "erwartung": "anders"}
+  {"name": "farbversatz_aus", "beschreibung": "ohne Farbversatz-Korrektur (Dispersion)", "argumente": ["--farbversatz", "aus"], "erwartung": "anders"},
+  {"name": "serien_kappa_aus", "beschreibung": "Kappa-Sigma aus (Mittelwert), nur κ gesetzt: muss pixelgleich sein (v2.22/1.8)", "setzen": {"ansicht.serienModus": "mean", "parameter.serienKappa": 2.5}, "erwartung": "gleich"},
+  {"name": "serien_kappa_an", "beschreibung": "Serien per Kappa-Sigma (κ 3). Bei 2 Serien hat jedes Pixel nur 2 Werte: dann exakt Mittelwert, darum gleich; ab 3 Serien Erwartung auf anders setzen", "setzen": {"ansicht.serienModus": "kappa", "parameter.serienKappa": 3}, "erwartung": "gleich"},
+  {"name": "lo_0001", "beschreibung": "Schwarzschwelle 0,1 % statt 0,4 % (Gap-Analyse: −14…21 % Rauschen bei 2–4 R); wirkt auch auf Zone A", "setzen": {"parameter.lo": 0.001}, "erwartung": "anders"}
  ]
 }

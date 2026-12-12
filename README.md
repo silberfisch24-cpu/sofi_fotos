@@ -53,7 +53,8 @@ Belichtungsdaten, Ausrichtung, Mondfit (Abplattung 1,7 %) und Serien-Kombination
    Zone B (Korona) aus allen; weicher Übergang zwischen `d0` und `d1` (in Mondradien).
    HDR-Gewicht ∝ Belichtung^k mit weichen Schwellen `lo`/`hi`.
 6. **Serien-Modus**: jede weitere Serie wird einzeln fusioniert, an der Korona mit Drehung
-   und Versatz auf die bearbeitete Serie registriert und in Zone B gemittelt (Mittel oder Median).
+   und Versatz auf die bearbeitete Serie registriert und in Zone B gemittelt (Mittel, Median oder ab v2.22
+   Kappa-Sigma, siehe vollaufloesung/README.md).
    Serien mit Streulicht am Rand (Diamantring) werden automatisch ausgelassen.
 7. **Entwicklung**: Belichtung, Himmel abziehen, Schwarzpunkt, asinh-Kompression, Gamma, Sättigung,
    radiale Angleichung um die Sonnenmitte (Stärke `alpha`), optional schwarze Mondscheibe.
@@ -101,6 +102,8 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
 - Objektivkorrektur: `node tests/tool_objektiv.js` (Server wie oben). Profil gleich `objektiv.py` (Lensfun, LCP mit
   versetzter optischer Mitte), Photosite-Lage aus LibRaw `filters`/`flip`, synthetische Mondkante mit verschobenem
   Rot/Blau: gemessen und korrigiert auf ≤ 0,08 Arbeitspixel.
+- Kappa-Sigma (v2.22): `python tests/serien_testbilder.py ORDNER --gleich`, dann `node tests/tool_v222.js ORDNER`
+  (Mittelwert-Prüfsumme gleich v2.21, κ 100 = Mittelwert, eingefügter Ausreißer entfernt, GPU-Pfad aus).
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 
@@ -116,6 +119,7 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
 | `sonnenmitte` | Versatz der Sonnen- zur Mondmitte (Arbeitspixel) |
 | `referenzbild` | Index des Referenzbilds (nach Belichtung sortiert) |
 | `parameter` | `lo`, `hi`, `k`, `d0`, `d1`, `ev`, `bp`, `ks`, `gam`, `alpha`, `sat` … |
+| `parameter.serienKappa` | κ für `ansicht.serienModus` = `kappa` (2…5, Standard 3; ab v2.22). Fehlt der Wert, gilt 3. |
 | `parameter.himmel` | Himmel abziehen (0…1,5; Tool-Standard 1 ab v2.12). Himmel = Median je Kanal im dunkelsten Profilring ab 2 R, vor dem Radialausgleich abgezogen. Fehlt der Wert (JSON vor v2.12), zieht das Skript nichts ab. |
 | `bilder[]` | je Bild: `datei`, `t`, `evc`, `belichtungGemessen`, `zoneA`, `zoneB`, `dx`, `dy` |
 | `serien[]` | je Serie: `dateien`, `verwendet`, `drehungGrad`, `versatz`, `helligkeit`, `mond`, `farbversatz` |

@@ -1,7 +1,9 @@
 """Synthetische Testbilder für tests/tool_v219.js: 3 Serien mit 7, 7 und 5 Bildern (16-Bit-TIFF, 600×400).
 Korona ∝ (r/R)^-4,5 mit Strahlen, Mond R = 60 px, Serie k um (1,5k; -0,8k) px verschoben und 0,01k rad gedreht.
 Belichtung 1/250 … 1/4 s, steht im Dateinamen (…_1_250.tif), da die Dateien kein EXIF haben.
-Aufruf: python3 tests/serien_testbilder.py ORDNER   (braucht numpy, tifffile)"""
+Aufruf: python3 tests/serien_testbilder.py ORDNER [--gleich]   (braucht numpy, tifffile)
+--gleich: 3 Serien zu je 7 Bildern (für tests/tool_v222.js; die 5er-Serie hat wegen des Sockels 0,003 bei
+kürzeren Belichtungen außen systematisch hellere Werte und würde von Kappa-Sigma zu Recht verworfen)."""
 import pathlib
 import sys
 
@@ -15,7 +17,7 @@ y, x = np.mgrid[0:H, 0:W].astype(float)
 rng = np.random.default_rng(1)
 ts = [1/250, 1/125, 1/60, 1/30, 1/15, 1/8, 1/4]
 k = 0
-for s, n in enumerate([7, 7, 5]):
+for s, n in enumerate([7, 7, 7] if '--gleich' in sys.argv else [7, 7, 5]):
     cx, cy = 300 + s * 1.5, 200 - s * 0.8
     r = np.hypot(x - cx, y - cy) / 60
     th = np.arctan2(y - cy, x - cx) + 0.01 * s
