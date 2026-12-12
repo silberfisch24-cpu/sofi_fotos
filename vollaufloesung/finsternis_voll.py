@@ -1418,5 +1418,9 @@ def main():
 
 
 if __name__ == '__main__':
+    # Ausgabe enthält ≈, σ, ° usw.; unter Windows (cp1252, v. a. bei Umleitung in eine Datei) sonst UnicodeEncodeError
+    for _s in (sys.stdout, sys.stderr):
+        if hasattr(_s, 'reconfigure'):
+            _s.reconfigure(encoding='utf-8', errors='replace')
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     main()
