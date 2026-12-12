@@ -1703,6 +1703,9 @@ function updateInfo(){
   const mi=S.moonInfo;set('moon',mi?mi.pos:'–');set('limb',mi?mi.how:'–');set('ell',mi?mi.ell:'–');
   const used=S.series.filter(x=>x.use&&x.res).length;
   set('ser',ns>1?(S.useSeries?`${1+used} von ${ns} kombiniert (${S.combMode==='median'?'Median':'Mittelwert'})`:`${ns} Serien, nicht kombiniert`):'–');
+  /* Zeile über „Export (volle Auflösung)“: dieselbe Auswahl wie im Skript (bearbeitete Serie + verwendete gerechnete Serien, nur wenn kombiniert) */
+  const cs=S.series[S.cur],nm=s=>`${s.name} (${s.files?s.files.length:S.frames.length} Bilder)`,vw=$('#vollwas');
+  if(vw)vw.textContent=!n?'':ns<2?`Exportiert: ${n} Bilder`:S.useSeries?`Exportiert: ${1+used} Serien kombiniert (${S.combMode==='median'?'Median':'Mittelwert'}): `+S.series.filter((s,i)=>i===S.cur||(s.use&&s.res)).map(nm).join(', '):`Exportiert: nur ${nm(cs)}, nicht kombiniert`;
   set('wb',!S.color?'–':(S.frames.some(f=>f.color)?{ref:'wie Referenzbild',day:'Tageslicht',each:'pro Bild'}[S.p.wbMode]:'keine RAW-Farbdaten'));
 }
 function setBusy(b){S.busy=b;document.querySelectorAll('aside button, #ftable button').forEach(x=>x.disabled=b);$('#busy').hidden=!b;if(!b)headIdle()}
@@ -2365,15 +2368,17 @@ function jsonBilder(j){
   S.frames.forEach(f=>{const b=by.get(f.name);if(b){f.zoneA=!!b.zoneA;f.zoneB=!!b.zoneB;f.evc=b.evc||0;n++}});
   let bild=`${n}/${S.frames.length} Bilder zugeordnet`;
   if(n!==S.frames.length)return bild+', Mond selbst gesucht';
-  S.frames.forEach(f=>{const b=by.get(f.name);if(isFinite(b.dx)&&isFinite(b.dy)&&(b.dx!==f.dx||b.dy!==f.dy)){f.dx=+b.dx;f.dy=+b.dy;f.dirty=true}});
+  /* dx/dy stehen in Arbeitspixeln des JSON: auf die aktuelle Arbeitsauflösung umrechnen, ohne Angabe nicht übernehmen */
+  const aw=j.arbeitsaufloesung,m=j.mond,fx=aw&&aw[0]>0?S.W/aw[0]:0,fy=aw&&aw[1]>0?S.H/aw[1]:0;
+  if(fx&&fy)S.frames.forEach(f=>{const b=by.get(f.name),dx=b.dx*fx,dy=b.dy*fy;if(isFinite(dx)&&isFinite(dy)&&(dx!==f.dx||dy!==f.dy)){f.dx=dx;f.dy=dy;f.dirty=true}});
   /* referenzbild ist der Index in der nach Belichtung sortierten Liste; über den Dateinamen zuordnen */
   const rn=j.bilder[j.referenzbild]&&j.bilder[j.referenzbild].datei,ri=S.frames.findIndex(f=>f.name===rn);
   if(ri>=0&&ri!==S.ref){S.ref=ri;S.viewFrame=ri;S.color=chooseColor(S.frames,S.ref);applyColor(S.frames,S.color);calibrateExposures()}
-  const aw=j.arbeitsaufloesung,m=j.mond;
+  const vs=fx&&fy?'Versatz übernommen':'Versatz selbst gemessen';
   if(m&&aw&&aw[0]===S.W&&aw[1]===S.H){
     S.moon={...S.moon,cx:m.cx,cy:m.cy,r:m.r,q:1-(m.abplattung||0),phi:m.grosseAchseGrad||0,ok:true,src:'JSON'};
-    if(j.sonnenmitte)S.sun={dx:+j.sonnenmitte.dx||0,dy:+j.sonnenmitte.dy||0};bild+=', Versatz und Mond übernommen';
-  }else bild+=', Versatz übernommen, Mond selbst gesucht';
+    if(j.sonnenmitte)S.sun={dx:+j.sonnenmitte.dx||0,dy:+j.sonnenmitte.dy||0};bild+=`, ${vs}, Mond übernommen`;
+  }else bild+=`, ${vs}, Mond selbst gesucht`;
   return bild;
 }
 

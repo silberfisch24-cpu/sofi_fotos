@@ -40,6 +40,16 @@ const files=fs.readdirSync(DIR).filter(f=>/\.tif$/i.test(f)).map(f=>path.join(DI
   if(r2.use[2]!==false||r2.res[2]||!r2.res[0]||!r2.comb)fail.push('Serien laut JSON');
   if(r2.zA.join()!=='true,true,false,false,false,false,false')fail.push('Zonen');
   if(Math.abs(r2.dx[0]-(j.bilder[0].dx))>1e-6)fail.push('dx');
+  const vw=await pg.textContent('#vollwas');console.log('Export-Zeile:',vw);
+  if(vw!=='Exportiert: 2 Serien kombiniert (Mittelwert): Serie 1 (7 Bilder), Serie 2 (7 Bilder)')fail.push('Export-Zeile');
+  await pg.evaluate(()=>{const e=document.querySelector('#seruse');e.checked=false;e.dispatchEvent(new Event('change'))});await idle(pg);
+  const vw2=await pg.textContent('#vollwas');console.log('Export-Zeile:',vw2);
+  if(vw2!=='Exportiert: nur Serie 2 (7 Bilder), nicht kombiniert')fail.push('Export-Zeile aus');
+  /* JSON aus einer anderen Arbeitsauflösung (doppelt so groß): dx/dy werden umgerechnet */
+  const r3=await pg.evaluate(()=>{const j=infoJSON('x');j.arbeitsaufloesung=[2*__S.W,2*__S.H];j.bilder.forEach(b=>{b.dx=1;b.dy=-2});applyJSON(j,'gross.json');return __S.frames.map(f=>[f.dx,f.dy])});
+  console.log('3:',JSON.stringify(r3[0]));if(!r3.every(([x,y])=>x===0.5&&y===-1))fail.push('dx/dy nicht umgerechnet');
+  const r4=await pg.evaluate(()=>{const v=__S.frames.map(f=>f.dx);const j=infoJSON('x');delete j.arbeitsaufloesung;j.bilder.forEach(b=>{b.dx=9});applyJSON(j,'ohne.json');return __S.frames.every((f,i)=>f.dx===v[i])});
+  if(!r4)fail.push('dx ohne arbeitsaufloesung übernommen');
   await b.close();
   console.log(fail.length?'FEHLER: '+fail.join(', '):'OK');process.exit(fail.length?1:0);
 })();
