@@ -23,6 +23,7 @@ import functools
 import http.server
 import importlib.util
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -62,7 +63,9 @@ def starten(body):
     cmd = [sys.executable, '-u', str(SKRIPT), str(d / 'parameter.json'), '--ordner', str(ordner), '--ausgabe', str(d),
            '--name', 'finsternis', '--aufloesung', aufl]
     log = open(d / 'log.txt', 'w', encoding='utf-8')
-    proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=str(SKRIPT.parent))
+    # Windows schreibt umgeleitete Ausgabe sonst in cp1252 und bricht an Zeichen wie ≈ ab → Kind auf UTF-8 zwingen
+    env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUTF8='1')
+    proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=str(SKRIPT.parent), env=env)
     with SPERRE:
         LAEUFE[lid] = {'proc': proc, 'dir': d, 'log': log}
     return 200, {'id': lid, 'ordner': str(d)}
