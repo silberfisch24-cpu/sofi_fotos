@@ -116,7 +116,7 @@ check('Hochpass gleicht Kontraste an', k1[1] / k1[0] < 0.6 * k0[1] / k0[0],
 # ---------------------------------------------------------------- 2. Tool gegen Skript
 if len(sys.argv) > 1:
     d = sys.argv[1]
-    for art in ('nrgf', 'fnrgf', 'hochpass'):
+    for art in ('nrgf', 'fnrgf', 'hochpass', 'fnrgf_himmelvor'):
         p = os.path.join(d, art + '.json')
         if not os.path.exists(p):
             check(f'Tool = Skript {art}', False, 'Datei fehlt: ' + p)
@@ -125,6 +125,14 @@ if len(sys.argv) > 1:
         w, h = J['w'], J['h']
         lin = np.fromfile(os.path.join(d, art + '_lin.f32'), np.float32).reshape(h, w, 3)
         tool = np.fromfile(os.path.join(d, art + '_tool.f32'), np.float32).reshape(h, w, 3)
+        hv = J.get('himmelVor')
+        if hv:  # Himmel vor dem Filter (Skript 1.8 / Tool 2.22): Himmel, σ, ε und Ergebnis ≤ 1e-3 relativ
+            import finsternis_voll as FV
+            lin, sky, eps, sig = FV.himmel_vor_filter(lin, J['moon'], J['sun'], hv['himmel'], hv['bw'], hv['step'])
+            rel = lambda a, b: abs(a - b) / max(abs(b), 1e-30)
+            dsky = max(rel(a, b) for a, b in zip(sky, hv['sky']))
+            check('Himmel vor dem Filter: Himmel, σ, ε Tool = Skript', dsky < 1e-3 and rel(sig, hv['sig']) < 1e-3 and rel(eps, hv['eps']) < 1e-3,
+                  f'Himmel {np.round(sky, 6)} (Tool {np.round(hv["sky"], 6)}), σ {sig:.4g} ({hv["sig"]:.4g}), ε {eps:.4g} ({hv["eps"]:.4g})')
         py = KF.korona_filter(lin, J['moon'], J['sun'], J['filter'])
         Yt, Yp = tool.mean(2), py.mean(2)
         m = (Yt > 0) & (Yp > 0)
