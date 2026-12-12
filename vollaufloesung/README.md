@@ -223,3 +223,44 @@ Pixel dadurch von 27 841 auf 36 868.
 | Korona-Filter | `python tests/korona_vergleich.py [Ordner von tests/tool_korona.js]` | NRGF macht ein radiales Profil flach (Ringmittel ±0,001), FNRGF entfernt cos 2θ (0,50 → 0,005), Hochpass gleicht Strahlkontraste an (8,8 → 3,2); Tool = Skript bei gleicher Eingabe: \|ln(Tool/Skript)\| ≤ 2·10⁻⁶ |
 | Objektiv und Farbversatz | `python tests/objektiv_test.py` | Vignettierung und Farbquerfehler gleich lensfun; LCP-Leser (auch Hochformat); synthetisches Bayer-Mosaik mit bekanntem Versatz: gemessen ≤ 0,08 px daneben, nach Korrektur ≤ 0,16 px Rest |
 | Tool gegen Skript | `python tests/vergleich_tool.py <tool-HDR> <skript_linear32.tif> <parameter.json>` | echte CR3 (2 Serien, Skript voll, Tool 1400 px), mediane Abweichung der Helligkeit: Rand 0,75 %, innere Korona 0,46 %, mittlere 0,58 %, äußere 0,95 %; Farbe log(R/G), log(B/G) je ≤ 0,16 % |
+
+## Testvarianten (Regressionsprüfung, `testvarianten.py`)
+
+Rechnet eine feste Liste von Varianten (`tests/varianten.json`) mit diesem Skript auf denselben RAWs und vergleicht
+sie, damit eine Änderung nichts kaputtmacht, was vorher gut war. Standard ist halbe Auflösung (≈ 4× schneller).
+
+```bat
+rem einmal vor einer Änderung: Referenz einfrieren
+vollaufloesung\testvarianten.bat einstellungen\2026-12-12_christian_v2.18.json "C:\...\SoFi_raw" --einfrieren
+rem nach jeder Änderung (git pull): gleicher Aufruf ohne --einfrieren
+vollaufloesung\testvarianten.bat einstellungen\2026-12-12_christian_v2.18.json "C:\...\SoFi_raw"
+```
+
+Ergebnis in `ergebnis\tests\<Datum_Uhrzeit>_halb\`:
+
+| Datei | Inhalt |
+|------|--------|
+| `bericht.md` | Tabelle: jede Variante gegen die Basis (Erwartung „gleich“/„anders“) und gegen die eingefrorene Referenz, Kennzahlen je Ring um den Mond |
+| `kennzahlen.json` | dieselben Werte maschinenlesbar |
+| `kontaktbogen__<ausschnitt>.png` | alle Varianten nebeneinander (Gesamtbild, Mondrand, Protuberanz, innere und äußere Korona) |
+| `<variante>__<ausschnitt>.png` | Einzelausschnitte ohne Interpolation |
+| `<variante>__diff_basis.png`, `__diff_referenz.png` | wo sich Pixel ändern (schwarz = gleich, grau = 1 Stufe, heller = mehr) |
+| `<variante>\log.txt`, `parameter.json`, `_protokoll.json` | Lauf jeder Variante |
+
+„Gleich“ heißt pixelgleich im 16-Bit-Bild. Die Referenz liegt in `ergebnis\tests\referenz\halb\`. Rückgabewert 0 = alles wie
+erwartet, 1 = Abweichung, 2 = eine Variante ist abgebrochen.
+
+| Option | Bedeutung |
+|--------|-----------|
+| `--einfrieren` | diesen Lauf als Referenz speichern (ersetzt die alte, nur mit dem ganzen Katalog) |
+| `--aenderung-erwartet a,b` | bei diesen Varianten (oder `alle`) ist eine Abweichung zur Referenz gewollt, z. B. wenn ein PR bewusst einen Standard ändert |
+| `--nur a,b` | nur diese Varianten (die Basis läuft immer mit) |
+| `--aufloesung voll` | volle Auflösung |
+| `--linear` | auch das lineare 32-Bit-HDR vergleichen |
+| `--katalog DATEI` | anderer Variantenkatalog |
+| `--behalten` | 16-Bit-TIFFs der Varianten behalten |
+
+Neue Funktion einbauen: im Katalog eine Variante `X_aus` (Erwartung `gleich`: Aus-Zustand muss pixelgleich zur Basis sein)
+und `X_an` (Erwartung `anders`) anhängen. Ein altes JSON prüft man mit `"parameterDatei": "pfad.json"`. Ändert sich eine
+Variantendefinition oder das Basis-JSON, vergleicht das Skript diese Variante nicht mehr mit der Referenz, bis neu eingefroren wird.
+Der Vergleich Tool ↔ Skript (Vorschau = Export) läuft weiter über `tests/vergleich_tool.py`.

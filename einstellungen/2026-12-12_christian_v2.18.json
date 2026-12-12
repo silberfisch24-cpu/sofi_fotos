@@ -1,0 +1,482 @@
+{
+ "version": "2.18",
+ "arbeitsaufloesung": [
+  1400,
+  934
+ ],
+ "quelle": {
+  "breite": 3492,
+  "hoehe": 2330,
+  "raw": true,
+  "halbeGroesse": true,
+  "kamera": "EOS 90D",
+  "faktorZuQuelle": 2.494286,
+  "hinweis": "Quelle ist das RAW in halber Größe (LibRaw half_size). Faktor zur vollen Sensorauflösung zusätzlich ×2."
+ },
+ "farbe": {
+  "weissabgleich": [
+   1.9369895516321636,
+   1,
+   1.391801400918913
+  ],
+  "matrix": [
+   [
+    1.4523704051971436,
+    -0.4520789086818695,
+    -0.00029153222567401826
+   ],
+   [
+    -0.13401702046394348,
+    1.5578079223632812,
+    -0.42379093170166016
+   ],
+   [
+    0.0034194490872323513,
+    -0.4582810401916504,
+    1.4548615217208862
+   ]
+  ],
+  "quelle": "Tageslicht (Kameraprofil)"
+ },
+ "mond": {
+  "cx": 836.055,
+  "cy": 639.231,
+  "r": 86.533,
+  "abplattung": 0.01832,
+  "grosseAchseGrad": -4.98,
+  "methode": "Randkante"
+ },
+ "objektiv": {
+  "an": true,
+  "objektiv": "EF70-300mm f/4-5.6L IS USM",
+  "brennweite": 300,
+  "blende": 8,
+  "pixelMm": 0.00320055,
+  "pixelGeschaetzt": false,
+  "quelle": "Lensfun (Auszug im Tool)",
+  "vignettierung": true,
+  "farbquerfehler": true,
+  "blockmitte": true,
+  "hinweis": [],
+  "farbversatzMessen": true,
+  "farbversatz": {
+   "R": [
+    -0.261,
+    0.934
+   ],
+   "B": [
+    0.066,
+    -1.065
+   ],
+   "sR": 0.192,
+   "sB": 0.2,
+   "angewandt": true,
+   "bild": "IMG_9380.CR3",
+   "strahlen": [
+    453,
+    453
+   ],
+   "richtungGrad": 99.3,
+   "kleineAchseGrad": 85.2,
+   "abweichungGrad": 14.1,
+   "einheit": "Pixel volle Auflösung, Rot bzw. Blau minus Grün"
+  }
+ },
+ "sonnenmitte": {
+  "dx": 0,
+  "dy": 0
+ },
+ "referenzbild": 3,
+ "parameter": {
+  "lo": 0.004,
+  "hi": 0.92,
+  "k": 1,
+  "d0": 0.08,
+  "d1": 0.35,
+  "ev": 0.5744277359020824,
+  "bp": 0.05,
+  "ks": 7,
+  "gam": 0.65,
+  "alpha": 0.5,
+  "himmel": 0.5,
+  "sat": 1.2,
+  "search": 24,
+  "alignMode": "all",
+  "meas": true,
+  "wbMode": "day",
+  "curve": "auto",
+  "objKorr": true,
+  "dispMessen": true,
+  "filterArt": "fnrgf",
+  "filterStaerke": 0.55,
+  "filterOrdnung": 16,
+  "filterDetail": 2,
+  "protSchutz": true
+ },
+ "bilder": [
+  {
+   "datei": "IMG_9380.CR3",
+   "t": 0.004000000189989805,
+   "evc": 0,
+   "iso": 100,
+   "blende": 8,
+   "belichtungExif": 0.0000625000029685907,
+   "belichtungGemessen": 0.00006379040744550577,
+   "zoneA": true,
+   "zoneB": true,
+   "dx": -1.277,
+   "dy": -1.034
+  },
+  {
+   "datei": "IMG_9381.CR3",
+   "t": 0.00800000037997961,
+   "evc": 0,
+   "iso": 100,
+   "blende": 8,
+   "belichtungExif": 0.0001250000059371814,
+   "belichtungGemessen": 0.0001292046602630801,
+   "zoneA": true,
+   "zoneB": true,
+   "dx": -0.766,
+   "dy": -1.334
+  },
+  {
+   "datei": "IMG_9382.CR3",
+   "t": 0.01666666753590107,
+   "evc": 0,
+   "iso": 100,
+   "blende": 8,
+   "belichtungExif": 0.0002604166802484542,
+   "belichtungGemessen": 0.00026000004613370415,
+   "zoneA": true,
+   "zoneB": true,
+   "dx": -1.755,
+   "dy": -0.54
+  },
+  {
+   "datei": "IMG_9383.CR3",
+   "t": 0.03333333507180214,
+   "evc": 0,
+   "iso": 100,
+   "blende": 8,
+   "belichtungExif": 0.0005208333604969084,
+   "belichtungGemessen": 0.0005208333604969084,
+   "zoneA": true,
+   "zoneB": true,
+   "dx": 0,
+   "dy": 0
+  },
+  {
+   "datei": "IMG_9384.CR3",
+   "t": 0.06666667014360428,
+   "evc": 0,
+   "iso": 100,
+   "blende": 8,
+   "belichtungExif": 0.0010416667209938169,
+   "belichtungGemessen": 0.0010482427402001906,
+   "zoneA": false,
+   "zoneB": true,
+   "dx": -1.042,
+   "dy": -0.268
+  },
+  {
+   "datei": "IMG_9385.CR3",
+   "t": 0.125,
+   "evc": 0,
+   "iso": 100,
+   "blende": 8,
+   "belichtungExif": 0.001953125,
+   "belichtungGemessen": 0.002103290587342644,
+   "zoneA": false,
+   "zoneB": true,
+   "dx": -0.182,
+   "dy": -0.572
+  },
+  {
+   "datei": "IMG_9386.CR3",
+   "t": 0.25,
+   "evc": 0,
+   "iso": 100,
+   "blende": 8,
+   "belichtungExif": 0.00390625,
+   "belichtungGemessen": 0.004235546300811787,
+   "zoneA": false,
+   "zoneB": true,
+   "dx": -0.927,
+   "dy": -0.048
+  }
+ ],
+ "serien": [
+  {
+   "name": "Serie 1",
+   "dateien": [
+    "IMG_9380.CR3",
+    "IMG_9381.CR3",
+    "IMG_9382.CR3",
+    "IMG_9383.CR3",
+    "IMG_9384.CR3",
+    "IMG_9385.CR3",
+    "IMG_9386.CR3"
+   ],
+   "bearbeitet": true,
+   "verwendet": true,
+   "drehungGrad": null,
+   "versatz": null,
+   "helligkeit": null,
+   "mond": null,
+   "farbversatz": {
+    "R": [
+     -0.261,
+     0.934
+    ],
+    "B": [
+     0.066,
+     -1.065
+    ],
+    "sR": 0.192,
+    "sB": 0.2,
+    "angewandt": true,
+    "bild": "IMG_9380.CR3",
+    "strahlen": [
+     453,
+     453
+    ],
+    "richtungGrad": 99.3,
+    "kleineAchseGrad": 85.2,
+    "abweichungGrad": 14.1,
+    "einheit": "Pixel volle Auflösung, Rot bzw. Blau minus Grün"
+   }
+  },
+  {
+   "name": "Serie 2",
+   "dateien": [
+    "IMG_9464.CR3",
+    "IMG_9465.CR3",
+    "IMG_9466.CR3",
+    "IMG_9467.CR3",
+    "IMG_9468.CR3",
+    "IMG_9469.CR3",
+    "IMG_9470.CR3"
+   ],
+   "bearbeitet": false,
+   "verwendet": true,
+   "drehungGrad": -0.02,
+   "versatz": [
+    35.291,
+    29.678
+   ],
+   "helligkeit": 0.93062,
+   "mond": {
+    "cx": 869.070494340274,
+    "cy": 668.1462556589167,
+    "r": 86.33306810142754,
+    "q": 0.9893059651102273,
+    "phi": 2.0700773638445344,
+    "ok": true,
+    "src": "Randkante"
+   },
+   "farbversatz": {
+    "R": [
+     -0.625,
+     1.088
+    ],
+    "B": [
+     0.177,
+     -1.183
+    ],
+    "sR": 0.151,
+    "sB": 0.159,
+    "angewandt": true,
+    "bild": "IMG_9464.CR3",
+    "strahlen": [
+     452,
+     452
+    ],
+    "richtungGrad": 109.5,
+    "kleineAchseGrad": 92.7,
+    "abweichungGrad": 16.8,
+    "einheit": "Pixel volle Auflösung, Rot bzw. Blau minus Grün"
+   }
+  }
+ ],
+ "export": {
+  "art": "JSON",
+  "zeitpunkt": "Sat Dec 12 2026 12:03:04 GMT+0100 (Mitteleuropäische Normalzeit)"
+ },
+ "info": {
+  "feld": {
+   "Bilder": "7 Bilder · Serie 1 von 2",
+   "Größe": "1400×934 px (Quelle 3492×2330)",
+   "Serien": "2 von 2 kombiniert (Mittelwert)",
+   "Rechner": "GPU · nvidia blackwell",
+   "Fusion": "1975 ms (GPU)",
+   "Entwicklung": "19 ms",
+   "Laden": "RAW 1712 ms · Verschieben 263 ms",
+   "Mond": "836.1/639.2 · r 86.5",
+   "Rand": "Kante B3 · 451/451 · ±0.20",
+   "Abplattung": "1.83 %, Achse -5°",
+   "Weißabgl.": "Tageslicht",
+   "Meldung": "Volle Auflösung abgebrochen (Code 1)."
+  },
+  "rechner": {
+   "gpu": true,
+   "gpuName": "nvidia blackwell",
+   "gpuHinweis": null,
+   "threads": 20,
+   "workerPool": 8,
+   "speicherGB": 32,
+   "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+  },
+  "hotPixel": 546,
+  "zeitenMs": {
+   "rawDekodieren": 1712,
+   "verschieben": 263,
+   "fusion": 1975,
+   "koronaFilter": 1631,
+   "fusionAuf": "GPU",
+   "entwicklung": 19
+  },
+  "meldung": "Volle Auflösung abgebrochen (Code 1)."
+ },
+ "historie": {
+  "aktuell": 24,
+  "schritte": [
+   {
+    "nr": 0,
+    "schritt": "Import + Grundberechnung: 7 Bilder (2 Serien)",
+    "zeit": "11:46:26"
+   },
+   {
+    "nr": 1,
+    "schritt": "Serien berechnet",
+    "zeit": "11:46:43"
+   },
+   {
+    "nr": 2,
+    "schritt": "Gamma: 0.75",
+    "zeit": "11:47:05"
+   },
+   {
+    "nr": 3,
+    "schritt": "Kompression: 4.8",
+    "zeit": "11:47:13"
+   },
+   {
+    "nr": 4,
+    "schritt": "Himmel abziehen: 0.55",
+    "zeit": "11:47:27"
+   },
+   {
+    "nr": 5,
+    "schritt": "Schwarzpunkt: 0.0100",
+    "zeit": "11:47:35"
+   },
+   {
+    "nr": 6,
+    "schritt": "FNRGF-Ordnung: 16",
+    "zeit": "11:47:40"
+   },
+   {
+    "nr": 7,
+    "schritt": "Kompression: 4.0",
+    "zeit": "11:47:50"
+   },
+   {
+    "nr": 8,
+    "schritt": "Kompression: 7.0",
+    "zeit": "11:47:58"
+   },
+   {
+    "nr": 9,
+    "schritt": "Gamma: 0.70",
+    "zeit": "11:49:09"
+   },
+   {
+    "nr": 10,
+    "schritt": "Kompression: 6.0",
+    "zeit": "11:49:18"
+   },
+   {
+    "nr": 11,
+    "schritt": "Schwarzpunkt: 0.0150",
+    "zeit": "11:49:31"
+   },
+   {
+    "nr": 12,
+    "schritt": "Himmel abziehen: 0.50",
+    "zeit": "11:49:41"
+   },
+   {
+    "nr": 13,
+    "schritt": "Filter-Stärke: 0.45",
+    "zeit": "11:49:58"
+   },
+   {
+    "nr": 14,
+    "schritt": "Filter-Stärke: 1.00",
+    "zeit": "11:53:40"
+   },
+   {
+    "nr": 15,
+    "schritt": "Filter-Stärke: 0.55",
+    "zeit": "11:53:46"
+   },
+   {
+    "nr": 16,
+    "schritt": "Gamma: 0.60",
+    "zeit": "11:54:50"
+   },
+   {
+    "nr": 17,
+    "schritt": "Kompression: 7.0",
+    "zeit": "11:54:53"
+   },
+   {
+    "nr": 18,
+    "schritt": "Radialausgleich: 0.50",
+    "zeit": "11:57:42"
+   },
+   {
+    "nr": 19,
+    "schritt": "Gamma: 0.65",
+    "zeit": "11:58:05"
+   },
+   {
+    "nr": 20,
+    "schritt": "Farbsättigung: 1.20",
+    "zeit": "11:58:18"
+   },
+   {
+    "nr": 21,
+    "schritt": "Schwarzpunkt: 0.0200",
+    "zeit": "11:59:30"
+   },
+   {
+    "nr": 22,
+    "schritt": "Schwarzpunkt: 0.0250",
+    "zeit": "11:59:46"
+   },
+   {
+    "nr": 23,
+    "schritt": "Schwarzpunkt: 0.0300",
+    "zeit": "11:59:59"
+   },
+   {
+    "nr": 24,
+    "schritt": "Schwarzpunkt: 0.0500",
+    "zeit": "12:00:48"
+   },
+   {
+    "nr": 25,
+    "schritt": "Himmel abziehen: 0.45",
+    "zeit": "12:02:23"
+   }
+  ]
+ },
+ "ansicht": {
+  "schwarzeMondscheibe": true,
+  "abplattungErlaubt": true,
+  "serienKombiniert": true,
+  "serienModus": "mean"
+ }
+}
