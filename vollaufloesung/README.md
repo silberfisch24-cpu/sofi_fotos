@@ -253,12 +253,14 @@ erwartet, 1 = Abweichung, 2 = eine Variante ist abgebrochen.
 | Option | Bedeutung |
 |--------|-----------|
 | `--einfrieren` | diesen Lauf als Referenz speichern (ersetzt die alte, nur mit dem ganzen Katalog) |
-| `--aenderung-erwartet a,b` | bei diesen Varianten (oder `alle`) ist eine Abweichung zur Referenz gewollt, z. B. wenn ein PR bewusst einen Standard ändert |
-| `--nur a,b` | nur diese Varianten (die Basis läuft immer mit) |
+| `--aenderung-erwartet "a,b"` | bei diesen Varianten (oder `alle`) ist eine Abweichung zur Referenz gewollt, z. B. wenn ein PR bewusst einen Standard ändert |
+| `--nur "a,b"` | nur diese Varianten (die Basis läuft immer mit) |
 | `--aufloesung voll` | volle Auflösung |
 | `--linear` | auch das lineare 32-Bit-HDR vergleichen |
 | `--katalog DATEI` | anderer Variantenkatalog |
 | `--behalten` | 16-Bit-TIFFs der Varianten behalten |
+
+Listen mit Komma über die .bat in Anführungszeichen setzen (`--nur "a,b"`), sonst trennt Windows sie am Komma.
 
 Neue Funktion einbauen: im Katalog eine Variante `X_aus` (Erwartung `gleich`: Aus-Zustand muss pixelgleich zur Basis sein)
 und `X_an` (Erwartung `anders`) anhängen. Ein altes JSON prüft man mit `"parameterDatei": "pfad.json"`. Ändert sich eine
