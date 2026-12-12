@@ -314,7 +314,8 @@ def kontaktbogen(bilder, path, spalten=4):
 def main():
     ap = argparse.ArgumentParser(description='Testvarianten rechnen und mit Basis und eingefrorener Referenz vergleichen.')
     ap.add_argument('parameter', help='Basis-JSON aus dem Tool (z. B. einstellungen/2026-12-12_christian_v2.18.json)')
-    ap.add_argument('--ordner', required=True, help='Ordner mit den RAWs (z. B. C:\\Users\\...\\SoFi_raw)')
+    ap.add_argument('ordner_pos', nargs='?', metavar='ordner', help='Ordner mit den RAWs (alternativ zu --ordner)')
+    ap.add_argument('--ordner', default=None, help='Ordner mit den RAWs (z. B. C:\\Users\\...\\SoFi_raw)')
     ap.add_argument('--katalog', default=os.path.join(HERE, 'tests', 'varianten.json'), help='Variantenkatalog (JSON)')
     ap.add_argument('--ausgabe', default=os.path.join(REPO, 'ergebnis', 'tests'), help='Wurzel für Testläufe (Standard: ergebnis/tests im Repo)')
     ap.add_argument('--aufloesung', choices=['halb', 'voll'], default='halb', help='halb (Standard, ≈4× schneller) oder voll')
@@ -325,6 +326,11 @@ def main():
     ap.add_argument('--threads', type=int, default=None, help='an finsternis_voll.py weitergeben')
     ap.add_argument('--behalten', action='store_true', help='16-Bit-TIFFs der Varianten im Testordner behalten (Standard: nur bei der Referenz)')
     a = ap.parse_args()
+    if a.ordner and a.ordner_pos and os.path.abspath(a.ordner) != os.path.abspath(a.ordner_pos):
+        ap.error('RAW-Ordner zweimal und verschieden angegeben')
+    a.ordner = a.ordner or a.ordner_pos
+    if not a.ordner:
+        ap.error('RAW-Ordner fehlt (zweiter Parameter oder --ordner)')
 
     with open(a.katalog, encoding='utf-8') as f:
         kat = json.load(f)
