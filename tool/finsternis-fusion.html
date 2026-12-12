@@ -136,7 +136,7 @@ a.dl{color:var(--accent)}
       <div class="kv"><label for="work">Arbeitsauflösung</label><select id="work"><option value="1000">1000 px</option><option value="1400" selected>1400 px</option><option value="1800">1800 px</option><option value="2400">2400 px</option><option value="3200">3200 px</option><option value="99999">RAW halbe Größe</option></select></div>
       <div class="kv"><label for="perser">Bilder je Serie</label><input type="number" id="perser" value="7" min="1" max="20" step="1"></div>
       <div class="kv"><label for="curve" title="Tonkurve von TIFF/PNG/JPEG">Kurve TIFF/JPEG</label><select id="curve"><option value="auto" selected>automatisch</option><option value="srgb">sRGB</option><option value="g22">Gamma 2,2</option><option value="g18">Gamma 1,8</option><option value="linear">linear</option></select></div>
-      <p class="hint help">RAW-Dateien (CR3 u. a.) oder TIFF/PNG/JPEG, auch per Ziehen ins Bild. Mehrere Serien auf einmal wählen: Sie werden nach Aufnahmezeit sortiert und in Gruppen zu „Bilder je Serie“ aufgeteilt. RAW wird linear und ohne Weißabgleich gelesen, damit Übersteuerung pro Farbkanal erkannt wird.</p>
+      <p class="hint help">RAW-Dateien (CR3 u. a.) oder TIFF/PNG/JPEG, auch per Ziehen ins Bild. Mehrere Serien auf einmal wählen: Sie werden nach Namen sortiert und an wiederkehrenden Belichtungszeiten oder Pausen in Serien geteilt (mit Rückfrage „Automatisch verarbeiten?“); ein vorher geladenes JSON gibt Serien, Zonen und Regler vor. RAW wird linear und ohne Weißabgleich gelesen, damit Übersteuerung pro Farbkanal erkannt wird.</p>
       <p class="hint help" id="demohint"></p>
       <div id="fs-series" hidden>
         <div class="sub">Serien</div>
@@ -207,6 +207,7 @@ a.dl{color:var(--accent)}
       <div class="row"><button class="btn" id="exppng">PNG</button><button class="btn" id="exptif">TIFF 16</button><button class="btn" id="exptif32" title="Lineare HDR-Fusion als 32-Bit-Gleitkomma-TIFF">TIFF 32 lin.</button><button class="btn" id="expjson" title="Einstellungen, Info und Historie als JSON speichern und kopieren">JSON</button></div>
       <div class="sub">Volle Auflösung (Skript auf diesem PC)</div>
       <div class="kv"><label for="vollordner" title="Ordner mit den Original-RAWs; wird rekursiv nach den Dateinamen der Serien durchsucht">RAW-Ordner</label><input type="text" id="vollordner" placeholder="C:\…\SoFi_raw" spellcheck="false"></div>
+      <div class="info" id="vollwas" title="Was der Export in voller Auflösung verwendet (wie „kombinieren“ und die Serien-Haken)"></div>
       <div class="row"><select id="vollaufl" aria-label="Auflösung"><option value="voll">voll</option><option value="halb">halb (4× schneller)</option></select><button class="btn primary" id="expvoll" title="Startet vollaufloesung/finsternis_voll.py mit den aktuellen Einstellungen">Export (volle Auflösung)</button><button class="btn" id="vollstopp" hidden>Abbrechen</button></div>
       <div id="vollout" class="hint"></div>
       <p class="hint help">Export in der Arbeitsauflösung. PNG und TIFF 16 enthalten das entwickelte Ergebnis, TIFF 32 die lineare HDR-Fusion zur Weiterbearbeitung. Alle Exporte enthalten die Einstellungen, das Info-Feld und die Historie als JSON (TIFF: Bildbeschreibung, PNG: Textfeld „Description“). Wird ein Download blockiert, hilft ein Rechtsklick auf die Vorschau oder die lokal gespeicherte HTML-Datei.</p>
@@ -241,7 +242,7 @@ a.dl{color:var(--accent)}
   <h3 id="h-links">Linke Leiste</h3>
   <dl>
     <dt>Arbeitsauflösung</dt><dd>Breite, in der das Tool rechnet (1000 px … RAW halbe Größe, Standard 1400). Größer = feiner, aber langsamer; Parameter sind auflösungsunabhängig (Längen in Mondradien R).</dd>
-    <dt>Bilder je Serie</dt><dd>Standard 7 (1–20). Mehrere gewählte Dateien werden nach Namen sortiert und in Gruppen dieser Größe geteilt.</dd>
+    <dt>Bilder je Serie</dt><dd>Standard 7 (1–20). Nur Ersatz, wenn die Serien nicht erkennbar sind (Belichtungszeit weder im EXIF noch im Dateinamen): Dann werden die nach Namen sortierten Dateien in Gruppen dieser Größe geteilt.</dd>
     <dt>Kurve TIFF/JPEG</dt><dd>Tonkurve von Nicht-RAW-Dateien, damit sie linearisiert werden. „automatisch“ liest sie aus der Datei.</dd>
     <dt>Demo / Demo ×3</dt><dd>Künstliche Reihe mit bekannter Wahrheit (×3: drei Serien, eine mit Diamantring).</dd>
     <dt>Serien</dt><dd>Liste mit Haken „verwenden“. <b>Serien berechnen</b> fusioniert jede Serie, richtet sie an der inneren Korona (1,25–2,5 R) nach Drehung und Versatz aus und erkennt Streulicht. <b>kombinieren</b>: Mittelwert (bestes Rauschen) oder Median (robust gegen Ausreißer), nur in Zone B.</dd>
@@ -1466,7 +1467,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.18';
+const VERSION='2.19';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -1714,8 +1715,8 @@ const DIAG_KB=Math.hypot(36,24);
 const normName=s=>(s||'').toLowerCase().replace(/canon/g,'').replace(/mm/g,'').replace(/[^0-9a-z./-]/g,'');
 const sameLens=(a,b)=>{a=normName(a);b=normName(b);return !!a&&!!b&&(a===b||a.endsWith(b)||b.endsWith(a))};
 /* EXIF aus CR3 (Boxen CMT1/CMT2) oder TIFF-basierten RAWs: Objektiv, Brennweite, Blende, Pixelabstand (FocalPlaneXResolution) */
-async function readExif(file){
-  const d=new Uint8Array(await file.slice(0,4<<20).arrayBuffer()),tags={};
+async function readExif(file,bytes=4<<20){
+  const d=new Uint8Array(await file.slice(0,bytes).arrayBuffer()),tags={};
   const tiff=base=>{
     const le=d[base]===0x49,u16=p=>le?d[p]|d[p+1]<<8:d[p]<<8|d[p+1],u32=p=>(le?(d[p]|d[p+1]<<8|d[p+2]<<16|d[p+3]<<24):(d[p]<<24|d[p+1]<<16|d[p+2]<<8|d[p+3]))>>>0;
     const ifd=off=>{const n=u16(base+off),o={};for(let k=0;k<n;k++){const p=base+off+2+12*k;o[u16(p)]={typ:u16(p+2),cnt:u32(p+4),p:p+8}}return o};
@@ -1733,7 +1734,10 @@ async function readExif(file){
     else if(d[0]===d[1]&&(d[0]===0x49||d[0]===0x4d))tiff(0);
   }catch(e){}
   const rx=tags[0xA20E],unit=tags[0xA210]||2;
-  return {lens:tags[0xA434]||'',focal:tags[0x920A]||0,N:tags[0x829D]||0,pix:rx>0?({2:25.4,3:10,4:1}[unit]||25.4)/rx:0};
+  /* Aufnahmezeit in s (DateTimeOriginal + SubSecTimeOriginal), nur für Abstände zwischen Bildern */
+  const dt=/^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/.exec(tags[0x9003]||'');
+  const ts=dt?Date.UTC(+dt[1],dt[2]-1,+dt[3],+dt[4],+dt[5],+dt[6])/1000+(Number('0.'+String(tags[0x9291]||'0').replace(/\D/g,''))||0):0;
+  return {t:tags[0x829A]||0,ts,lens:tags[0xA434]||'',focal:tags[0x920A]||0,N:tags[0x829D]||0,pix:rx>0?({2:25.4,3:10,4:1}[unit]||25.4)/rx:0};
 }
 /* Adobe-LCP lesen (Varianten mit Attributen oder Kindelementen, wie vollaufloesung/objektiv.py lade_lcp) */
 function parseLCP(text){
@@ -2129,6 +2133,32 @@ async function decodeFiles(files,call,first){
 }
 async function withMaybeLib(files,fn){return files.filter(f=>RAWX.test(f.name)).length===1?withLib(fn):fn(null)}
 
+/* Serien erkennen (Dateien nach Namen sortiert): Eine neue Serie beginnt, wenn eine Belichtungszeit in der laufenden
+   Serie schon vorkommt (Abweichung < 5 %, funktioniert für jede Reihenfolge innerhalb der Belichtungsreihe) oder wenn
+   die Pause zum Vorbild länger als max(5 s, 3 × Median der Abstände) ist. Belichtungszeit aus EXIF, sonst aus dem
+   Dateinamen. null, wenn sie für ein Bild fehlt; dann gilt „Bilder je Serie“. */
+async function detectSeries(files){
+  const m=[];
+  for(const f of files){let e={t:0,ts:0};try{e=await readExif(f,1<<18)}catch(_){}const t=e.t>0?e.t:tFromName(f.name);if(!(t>0))return null;m.push({t,ts:e.ts})}
+  const gaps=[];for(let i=1;i<m.length;i++)if(m[i].ts>0&&m[i-1].ts>0)gaps.push(m[i].ts-m[i-1].ts);
+  gaps.sort((a,b)=>a-b);const gmax=Math.max(5,3*(gaps.length?gaps[gaps.length>>1]:0));
+  const groups=[[files[0]]];let ts=[m[0].t];
+  for(let i=1;i<files.length;i++){
+    const dup=ts.some(t=>Math.abs(Math.log(m[i].t/t))<0.05),pause=m[i].ts>0&&m[i-1].ts>0&&m[i].ts-m[i-1].ts>gmax;
+    if(dup||pause){groups.push([]);ts=[]}
+    groups[groups.length-1].push(files[i]);ts.push(m[i].t);
+  }
+  return groups;
+}
+/* Serien aus einem vorher geladenen JSON übernehmen, wenn es alle geladenen Dateien einer Serie zuordnet */
+function seriesFromJSON(files){
+  const js=S.json&&Array.isArray(S.json.serien)?S.json.serien:[];if(js.length<2)return null;
+  const groups=js.map(s=>files.filter(f=>(s.dateien||[]).includes(f.name)));
+  if(groups.reduce((a,g)=>a+g.length,0)!==files.length)return null;
+  return groups.map((g,i)=>({g,s:js[i]})).filter(x=>x.g.length);
+}
+const whenIdle=()=>new Promise(r=>{const go=()=>{if(S.busy||S.pipe||job||sched||running)setTimeout(go,60);else r()};go()});
+
 async function loadFiles(files){
   files=[...files];if(!files.length||S.busy)return;
   const js=files.filter(f=>/\.json$/i.test(f.name));
@@ -2143,20 +2173,36 @@ async function loadFiles(files){
     if(!files.length){reloadForLens();return}
   }
   files.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
-  const N=Math.max(2,S.perSeries|0),groups=[];
-  if(files.length>N){for(let i=0;i<files.length;i+=N)groups.push(files.slice(i,i+N))}else groups.push(files);
-  const old={frames:S.frames,series:S.series,cur:S.cur};
+  /* Serien: aus dem JSON, sonst erkannt, sonst feste Anzahl „Bilder je Serie“ */
+  let ser=seriesFromJSON(files),quelle='JSON';
+  if(!ser){
+    let groups=files.length>1?await detectSeries(files):null;quelle='erkannt';
+    if(!groups){const N=Math.max(2,S.perSeries|0);groups=[];quelle='je '+N+' Bilder';
+      if(files.length>N){for(let i=0;i<files.length;i+=N)groups.push(files.slice(i,i+N))}else groups.push(files)}
+    ser=groups.map(g=>({g,s:null}));
+  }
+  const auto=ser.length>1&&confirm(`${ser.length} Serien mit ${ser.map(x=>x.g.length).join(', ')} Bildern ${quelle==='JSON'?'aus dem JSON':quelle==='erkannt'?'erkannt':'('+quelle+')'}. Automatisch verarbeiten?`);
+  const old={frames:S.frames,series:S.series,cur:S.cur};let ok=false;
   setBusy(true);
   try{
-    S.series=groups.map((g,i)=>({name:`Serie ${i+1}`,files:g,use:true,res:null}));S.cur=0;S.useSeries=false;
+    S.series=ser.map((x,i)=>({name:x.s&&x.s.name||`Serie ${i+1}`,files:x.g,use:x.s?x.s.verwendet!==false:true,res:null}));
+    S.cur=Math.max(0,ser.findIndex(x=>x.s&&x.s.bearbeitet));S.useSeries=false;
     S.frames=[];S.demo=false;S.hdr=null;S.hdrLin=null;
-    const out=await withMaybeLib(groups[0],call=>decodeFiles(groups[0],call,true));
+    const g0=S.series[S.cur].files;
+    const out=await withMaybeLib(g0,call=>decodeFiles(g0,call,true));
     $('#status').classList.remove('warn');
-    finishLoad(out);
+    await finishLoad(out);ok=true;
   }catch(e){
     S.frames=old.frames;S.series=old.series;S.cur=old.cur;S.demo=old.frames.some(f=>f.demoTrue);
     status('Fehler: '+e.message,false);$('#status').classList.add('warn');
   }finally{setBusy(false);renderSeries()}
+  if(!ok||!auto)return;
+  /* Automatisch: alle verwendeten Serien rechnen und kombinieren (bzw. wie im JSON unter ansicht.serienKombiniert) */
+  await whenIdle();await computeSeries();
+  const an=quelle==='JSON'&&S.json.ansicht||{};
+  if('serienModus' in an){S.combMode=an.serienModus;$('#sermode').value=S.combMode}
+  if(an.serienKombiniert===false){S.useSeries=false;$('#seruse').checked=false;request('merge',1)}
+  histWhenIdle('Serien automatisch verarbeitet',true);
 }
 /* Objektivkorrektur greift beim Dekodieren: nach einer Änderung die bearbeitete Serie neu lesen */
 function reloadForLens(){
@@ -2195,8 +2241,9 @@ function finishLoad(frames){
   S.moon.cx=S.W/2;S.moon.cy=S.H/2;S.moon.r=Math.min(S.W,S.H)*0.2;
   S.color=chooseColor(S.frames,S.ref);applyColor(S.frames,S.color);
   setupGeoSliders();renderTable();renderSeries();
-  pipeline();
+  const pp=pipeline();
   histReset(`Import + Grundberechnung: ${n} Bild${n===1?'':'er'}${S.series.length>1?` (${S.series.length} Serien)`:''}`);
+  return pp;
 }
 
 /* ---------- Beispieldaten ---------- */
@@ -3119,6 +3166,9 @@ function updateInfo(){
   const mi=S.moonInfo;set('moon',mi?mi.pos:'–');set('limb',mi?mi.how:'–');set('ell',mi?mi.ell:'–');
   const used=S.series.filter(x=>x.use&&x.res).length;
   set('ser',ns>1?(S.useSeries?`${1+used} von ${ns} kombiniert (${S.combMode==='median'?'Median':'Mittelwert'})`:`${ns} Serien, nicht kombiniert`):'–');
+  /* Zeile über „Export (volle Auflösung)“: dieselbe Auswahl wie im Skript (bearbeitete Serie + verwendete gerechnete Serien, nur wenn kombiniert) */
+  const cs=S.series[S.cur],nm=s=>`${s.name} (${s.files?s.files.length:S.frames.length} Bilder)`,vw=$('#vollwas');
+  if(vw)vw.textContent=!n?'':ns<2?`Exportiert: ${n} Bilder`:S.useSeries?`Exportiert: ${1+used} Serien kombiniert (${S.combMode==='median'?'Median':'Mittelwert'}): `+S.series.filter((s,i)=>i===S.cur||(s.use&&s.res)).map(nm).join(', '):`Exportiert: nur ${nm(cs)}, nicht kombiniert`;
   set('wb',!S.color?'–':(S.frames.some(f=>f.color)?{ref:'wie Referenzbild',day:'Tageslicht',each:'pro Bild'}[S.p.wbMode]:'keine RAW-Farbdaten'));
 }
 function setBusy(b){S.busy=b;document.querySelectorAll('aside button, #ftable button').forEach(x=>x.disabled=b);$('#busy').hidden=!b;if(!b)headIdle()}
@@ -3142,10 +3192,13 @@ async function pipeline(){
   if(S.series[S.cur])S.series[S.cur].farbv=S.farbv;
   $('#objinfo').textContent=lensInfoText();
   if(S.moon.ok&&S.p.alignMode==='annulus'){autoAlign();ensureAligned();calibrateExposures();fitMoon()}
-  if(S.moon.ok){S.p.d0=0.08;S.p.d1=0.35}
+  /* Regler bleiben beim Laden unverändert (bis v2.18 wurden d0/d1 zurückgesetzt). Bildbezogenes aus einem vorher
+     geladenen JSON gilt auch für neu geladene Bilder. */
+  if(S.json){const t=jsonBilder(S.json);if(S.frames.some(f=>f.dirty)){await ensureAlignedAsync();calibrateExposures()}S.msg='JSON '+S.json.__name+': '+t}
   setupGeoSliders();syncSliders();renderTable();renderSeries();
   $('#wbinfo').textContent=S.color?'Weißabgleich: '+S.color.src:'';
-  S.needAuto=true;S.lastMs=0;
+  /* Auto-Belichtung nur ohne JSON und solange EV auf dem Standard steht */
+  S.needAuto=!S.json&&S.p.ev===DEFP.ev;S.lastMs=0;
   request('merge',1);
   window.__readyN=(window.__readyN||0)+1;
   }finally{S.pipe=false}
@@ -3756,17 +3809,9 @@ function applyJSON(j,name){
     if(typeof v==='number'&&(v<sp.min||v>sp.max))notes.push(`${sp.l} ${v} außerhalb ${sp.min}–${sp.max}, übernommen`);
   }
   const an=j.ansicht||{};if('schwarzeMondscheibe' in an)$('#black').checked=!!an.schwarzeMondscheibe;if('abplattungErlaubt' in an)$('#ellipse').checked=!!an.abplattungErlaubt;
-  let bild='keine Bilder geladen';
-  if(S.frames.length&&Array.isArray(j.bilder)){
-    const by=new Map(j.bilder.map(b=>[b.datei,b]));let n=0;
-    S.frames.forEach(f=>{const b=by.get(f.name);if(b){f.zoneA=!!b.zoneA;f.zoneB=!!b.zoneB;f.evc=b.evc||0;n++}});
-    bild=`${n}/${S.frames.length} Bilder zugeordnet`;
-    const aw=j.arbeitsaufloesung,m=j.mond;
-    if(n===S.frames.length&&m&&aw&&aw[0]===S.W&&aw[1]===S.H){
-      S.moon={...S.moon,cx:m.cx,cy:m.cy,r:m.r,q:1-(m.abplattung||0),phi:m.grosseAchseGrad||0,ok:true,src:'JSON'};
-      if(j.sonnenmitte)S.sun={dx:+j.sonnenmitte.dx||0,dy:+j.sonnenmitte.dy||0};bild+=', Mond übernommen';
-    }else bild+=', Mond selbst gesucht';
-  }
+  S.json=j;j.__name=name;/* bleibt gemerkt: gilt auch für danach geladene Bilder (pipeline) */
+  if(S.series.length>1&&Array.isArray(j.serien))S.series.forEach(s=>{const x=j.serien.find(q=>q.name===s.name);if(x)s.use=x.verwendet!==false});
+  const bild=jsonBilder(j);
   $('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
   for(const [id,k] of [['#objkorr','objKorr'],['#dispkorr','dispMessen'],['#wbmode','wbMode']]){
     const v=S.p[k];if(v===alt[k])continue;const e=$(id);S.p[k]=alt[k];if(e.type==='checkbox')e.checked=!!v;else e.value=v;e.dispatchEvent(new Event('change'))}
@@ -3775,6 +3820,29 @@ function applyJSON(j,name){
   status(S.msg,false);if(notes.length)$('#status').classList.add('warn');
   if(S.frames.length)request('merge',1);
   histPush('JSON geladen: '+name,true);
+}
+
+/* Bildbezogenes aus dem JSON nach Dateinamen zuordnen: Zonen, EV±; wenn alle Bilder passen auch Versatz dx/dy und
+   Referenzbild; der Mond zusätzlich nur bei gleicher Arbeitsauflösung. Liefert den Text für die Meldung. */
+function jsonBilder(j){
+  if(!S.frames.length)return 'keine Bilder geladen';
+  if(!Array.isArray(j.bilder))return 'keine Bilddaten im JSON';
+  const by=new Map(j.bilder.map(b=>[b.datei,b]));let n=0;
+  S.frames.forEach(f=>{const b=by.get(f.name);if(b){f.zoneA=!!b.zoneA;f.zoneB=!!b.zoneB;f.evc=b.evc||0;n++}});
+  let bild=`${n}/${S.frames.length} Bilder zugeordnet`;
+  if(n!==S.frames.length)return bild+', Mond selbst gesucht';
+  /* dx/dy stehen in Arbeitspixeln des JSON: auf die aktuelle Arbeitsauflösung umrechnen, ohne Angabe nicht übernehmen */
+  const aw=j.arbeitsaufloesung,m=j.mond,fx=aw&&aw[0]>0?S.W/aw[0]:0,fy=aw&&aw[1]>0?S.H/aw[1]:0;
+  if(fx&&fy)S.frames.forEach(f=>{const b=by.get(f.name),dx=b.dx*fx,dy=b.dy*fy;if(isFinite(dx)&&isFinite(dy)&&(dx!==f.dx||dy!==f.dy)){f.dx=dx;f.dy=dy;f.dirty=true}});
+  /* referenzbild ist der Index in der nach Belichtung sortierten Liste; über den Dateinamen zuordnen */
+  const rn=j.bilder[j.referenzbild]&&j.bilder[j.referenzbild].datei,ri=S.frames.findIndex(f=>f.name===rn);
+  if(ri>=0&&ri!==S.ref){S.ref=ri;S.viewFrame=ri;S.color=chooseColor(S.frames,S.ref);applyColor(S.frames,S.color);calibrateExposures()}
+  const vs=fx&&fy?'Versatz übernommen':'Versatz selbst gemessen';
+  if(m&&aw&&aw[0]===S.W&&aw[1]===S.H){
+    S.moon={...S.moon,cx:m.cx,cy:m.cy,r:m.r,q:1-(m.abplattung||0),phi:m.grosseAchseGrad||0,ok:true,src:'JSON'};
+    if(j.sonnenmitte)S.sun={dx:+j.sonnenmitte.dx||0,dy:+j.sonnenmitte.dy||0};bild+=`, ${vs}, Mond übernommen`;
+  }else bild+=`, ${vs}, Mond selbst gesucht`;
+  return bild;
 }
 
 /* ---------- Export in voller Auflösung über scripts/serve.py ---------- */

@@ -136,7 +136,7 @@ a.dl{color:var(--accent)}
       <div class="kv"><label for="work">Arbeitsauflösung</label><select id="work"><option value="1000">1000 px</option><option value="1400" selected>1400 px</option><option value="1800">1800 px</option><option value="2400">2400 px</option><option value="3200">3200 px</option><option value="99999">RAW halbe Größe</option></select></div>
       <div class="kv"><label for="perser">Bilder je Serie</label><input type="number" id="perser" value="7" min="1" max="20" step="1"></div>
       <div class="kv"><label for="curve" title="Tonkurve von TIFF/PNG/JPEG">Kurve TIFF/JPEG</label><select id="curve"><option value="auto" selected>automatisch</option><option value="srgb">sRGB</option><option value="g22">Gamma 2,2</option><option value="g18">Gamma 1,8</option><option value="linear">linear</option></select></div>
-      <p class="hint help">RAW-Dateien (CR3 u. a.) oder TIFF/PNG/JPEG, auch per Ziehen ins Bild. Mehrere Serien auf einmal wählen: Sie werden nach Aufnahmezeit sortiert und in Gruppen zu „Bilder je Serie“ aufgeteilt. RAW wird linear und ohne Weißabgleich gelesen, damit Übersteuerung pro Farbkanal erkannt wird.</p>
+      <p class="hint help">RAW-Dateien (CR3 u. a.) oder TIFF/PNG/JPEG, auch per Ziehen ins Bild. Mehrere Serien auf einmal wählen: Sie werden nach Namen sortiert und an wiederkehrenden Belichtungszeiten oder Pausen in Serien geteilt (mit Rückfrage „Automatisch verarbeiten?“); ein vorher geladenes JSON gibt Serien, Zonen und Regler vor. RAW wird linear und ohne Weißabgleich gelesen, damit Übersteuerung pro Farbkanal erkannt wird.</p>
       <p class="hint help" id="demohint"></p>
       <div id="fs-series" hidden>
         <div class="sub">Serien</div>
@@ -207,6 +207,7 @@ a.dl{color:var(--accent)}
       <div class="row"><button class="btn" id="exppng">PNG</button><button class="btn" id="exptif">TIFF 16</button><button class="btn" id="exptif32" title="Lineare HDR-Fusion als 32-Bit-Gleitkomma-TIFF">TIFF 32 lin.</button><button class="btn" id="expjson" title="Einstellungen, Info und Historie als JSON speichern und kopieren">JSON</button></div>
       <div class="sub">Volle Auflösung (Skript auf diesem PC)</div>
       <div class="kv"><label for="vollordner" title="Ordner mit den Original-RAWs; wird rekursiv nach den Dateinamen der Serien durchsucht">RAW-Ordner</label><input type="text" id="vollordner" placeholder="C:\…\SoFi_raw" spellcheck="false"></div>
+      <div class="info" id="vollwas" title="Was der Export in voller Auflösung verwendet (wie „kombinieren“ und die Serien-Haken)"></div>
       <div class="row"><select id="vollaufl" aria-label="Auflösung"><option value="voll">voll</option><option value="halb">halb (4× schneller)</option></select><button class="btn primary" id="expvoll" title="Startet vollaufloesung/finsternis_voll.py mit den aktuellen Einstellungen">Export (volle Auflösung)</button><button class="btn" id="vollstopp" hidden>Abbrechen</button></div>
       <div id="vollout" class="hint"></div>
       <p class="hint help">Export in der Arbeitsauflösung. PNG und TIFF 16 enthalten das entwickelte Ergebnis, TIFF 32 die lineare HDR-Fusion zur Weiterbearbeitung. Alle Exporte enthalten die Einstellungen, das Info-Feld und die Historie als JSON (TIFF: Bildbeschreibung, PNG: Textfeld „Description“). Wird ein Download blockiert, hilft ein Rechtsklick auf die Vorschau oder die lokal gespeicherte HTML-Datei.</p>
@@ -241,7 +242,7 @@ a.dl{color:var(--accent)}
   <h3 id="h-links">Linke Leiste</h3>
   <dl>
     <dt>Arbeitsauflösung</dt><dd>Breite, in der das Tool rechnet (1000 px … RAW halbe Größe, Standard 1400). Größer = feiner, aber langsamer; Parameter sind auflösungsunabhängig (Längen in Mondradien R).</dd>
-    <dt>Bilder je Serie</dt><dd>Standard 7 (1–20). Mehrere gewählte Dateien werden nach Namen sortiert und in Gruppen dieser Größe geteilt.</dd>
+    <dt>Bilder je Serie</dt><dd>Standard 7 (1–20). Nur Ersatz, wenn die Serien nicht erkennbar sind (Belichtungszeit weder im EXIF noch im Dateinamen): Dann werden die nach Namen sortierten Dateien in Gruppen dieser Größe geteilt.</dd>
     <dt>Kurve TIFF/JPEG</dt><dd>Tonkurve von Nicht-RAW-Dateien, damit sie linearisiert werden. „automatisch“ liest sie aus der Datei.</dd>
     <dt>Demo / Demo ×3</dt><dd>Künstliche Reihe mit bekannter Wahrheit (×3: drei Serien, eine mit Diamantring).</dd>
     <dt>Serien</dt><dd>Liste mit Haken „verwenden“. <b>Serien berechnen</b> fusioniert jede Serie, richtet sie an der inneren Korona (1,25–2,5 R) nach Drehung und Versatz aus und erkennt Streulicht. <b>kombinieren</b>: Mittelwert (bestes Rauschen) oder Median (robust gegen Ausreißer), nur in Zone B.</dd>
