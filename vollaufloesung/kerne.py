@@ -305,7 +305,7 @@ def combine_block(out, rB, ser, cov, mcx, mcy, mcr, y_off, d0, d1, cx, cy, R, cp
                     out[yy, x, c] += bc * (m - rB[yy, x, c])
 
 
-# ---------------------------------------------------------------- Serien: Kappa-Sigma (v1.8)
+# ---------------------------------------------------------------- Serien: Kappa-Sigma (v1.9)
 # c(n): Kehrwert des Erwartungswerts der MAD (um den Stichproben-Median, gerade n: Mittel der beiden mittleren)
 # von n normalverteilten Werten mit σ = 1, für n = 3 … 32 (Monte-Carlo, 4·10⁶ Pixel je n). s = c(n)·MAD ist dann
 # im Mittel σ; über n > 32 bleibt der letzte Wert (Grenzwert 1,4826 wird erst bei sehr großem n erreicht).

@@ -1,7 +1,7 @@
-// Test für Tool v2.22: Serien-Kombination Kappa-Sigma.
-// Aufruf:  python scripts/serve.py --kein-browser &   dann   NODE_PATH=$(npm root -g) node tests/tool_v222.js ORDNER [URL]
+// Test für Tool v2.23: Serien-Kombination Kappa-Sigma.
+// Aufruf:  python scripts/serve.py --kein-browser &   dann   NODE_PATH=$(npm root -g) node tests/tool_v223.js ORDNER [URL]
 // ORDNER: Testbilder aus  python3 tests/serien_testbilder.py ORDNER --gleich  (3 Serien zu je 7 Bildern)
-// Prüft: (1) Mittelwert unverändert (Prüfsumme ausgeben, mit v2.21 vergleichen), (2) Kappa-Sigma mit κ = 100
+// Prüft: (1) Mittelwert unverändert (Prüfsumme ausgeben, mit v2.21/v2.22 vergleichen), (2) Kappa-Sigma mit κ = 100
 // (nichts verworfen) pixelgleich zum Mittelwert, (3) κ = 3: kaum Verwerfungen bei reinem Rauschen, kleiner
 // Unterschied zum Mittelwert, (4) künstlicher Ausreißer in einer Serie wird entfernt, (5) GPU-Pfad bei kappa aus.
 const {chromium}=require('playwright');const fs=require('fs'),path=require('path');
@@ -20,7 +20,7 @@ const files=fs.readdirSync(DIR).filter(f=>/\.tif$/i.test(f)).map(f=>path.join(DI
     return {h,rgb:Array.from(hd.rgb),info:__S.kappaInfo||null,ver:typeof VERSION!=='undefined'?VERSION:'?'}},mode);
   const m=await merge('mean');
   console.log(`Version ${m.ver}, Prüfsumme Mittelwert ${m.h}`);
-  if(m.ver<'2.22'){await b.close();return}
+  if(m.ver<'2.23'){await b.close();return}
   await pg.evaluate(()=>{__S.p.serienKappa=100});
   const k100=await merge('kappa');
   /* Gleich bis auf float32-Rundung (der Mittelwert-Pfad rundet einmal, Kappa-Sigma addiert auf den schon gerundeten

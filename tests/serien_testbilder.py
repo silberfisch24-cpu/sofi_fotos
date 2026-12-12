@@ -2,7 +2,7 @@
 Korona ∝ (r/R)^-4,5 mit Strahlen, Mond R = 60 px, Serie k um (1,5k; -0,8k) px verschoben und 0,01k rad gedreht.
 Belichtung 1/250 … 1/4 s, steht im Dateinamen (…_1_250.tif), da die Dateien kein EXIF haben.
 Aufruf: python3 tests/serien_testbilder.py ORDNER [--gleich]   (braucht numpy, tifffile)
---gleich: 3 Serien zu je 7 Bildern (für tests/tool_v222.js; die 5er-Serie hat wegen des Sockels 0,003 bei
+--gleich: 3 Serien zu je 7 Bildern (für tests/tool_v223.js; die 5er-Serie hat wegen des Sockels 0,003 bei
 kürzeren Belichtungen außen systematisch hellere Werte und würde von Kappa-Sigma zu Recht verworfen)."""
 import pathlib
 import sys

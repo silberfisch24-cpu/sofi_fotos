@@ -4,13 +4,13 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.22';
+const VERSION='2.23';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
   moon:{cx:0,cy:0,r:100,q:1,phi:0,ok:false,src:''},sun:{dx:0,dy:0},hdr:null,prof:null,needAuto:false,msg:'',color:null,calib:null,
   side:{},series:[],cur:0,useSeries:false,perSeries:7,combMode:'mean',srcInfo:null,
-  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0.009,ks:4.5,gam:0.8,alpha:0.4,himmel:0.6,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true,filterArt:'fnrgf',filterStaerke:0.55,filterOrdnung:12,filterDetail:2,protSchutz:true,serienKappa:3}};
+  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0.009,ks:4.5,gam:0.8,alpha:0.4,himmel:0.6,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true,filterArt:'fnrgf',filterStaerke:0.55,filterOrdnung:12,filterDetail:2,protSchutz:true,himmelVorFilter:false,serienKappa:3}};
 /* Entwicklungs-Standard ab v2.16 = Christians Einstellung vom 10.12.2026 (Serie 9380–9386); EV setzt beim Laden die Auto-Belichtung. */
 window.__S=S;
 const DEFP=JSON.parse(JSON.stringify(S.p));/* Standardwerte für das Handbuch */
@@ -599,7 +599,7 @@ function kfHochpass(L,V,rr,w,h,R,detail){
   return acc;
 }
 /* Filter-Einstellungen aus den flachen Reglerwerten S.p.filterArt … (so stehen sie auch im JSON unter parameter) */
-const filterParams=()=>({art:S.p.filterArt,staerke:S.p.filterStaerke,ordnung:S.p.filterOrdnung,detail:S.p.filterDetail,protSchutz:S.p.protSchutz!==false,mondSchwarz:$('#black').checked});
+const filterParams=()=>({art:S.p.filterArt,staerke:S.p.filterStaerke,ordnung:S.p.filterOrdnung,detail:S.p.filterDetail,protSchutz:S.p.protSchutz!==false,mondSchwarz:$('#black').checked,himmelVorFilter:!!S.p.himmelVorFilter});
 /* Protuberanzen-Schutz wie prot_maske in korona_filter.py: R/G zwischen 3 und 6 weich 0→1 (Korona ≈ 1,6, Protuberanzen
    13–27, gemessen an 9380–9386 in der linearen Fusion nach Tageslicht-Weißabgleich und Kameramatrix; mit „pro Bild“ oder
    „wie Referenzbild“ verschieben sich die Verhältnisse um wenige Prozent, bei diesem Abstand unkritisch), nur bis 1,3 R (weich ab 1,25 R). Keine Aufweitung (dil 0): aufgeweitet blieb
@@ -621,8 +621,22 @@ function protMaske(rgb,w,h,R,md){
 }
 /* Filter auf ein HDR-Bild hd ({w,h,s,rgb}) anwenden. Gibt ein neues hd zurück (oder hd selbst, wenn aus). */
 function koronaFilter(hd){
-  const f=filterParams();if(!hd||!['nrgf','fnrgf','hochpass'].includes(f.art)||!(f.staerke>0)||!S.moon.ok){S.protMask=null;return hd}
-  const t0=performance.now(),w=hd.w,h=hd.h,P=w*h,sc=hd.s,rgb=hd.rgb,R=S.moon.r/sc,sn=sunC(),sx=sn.x/sc,sy=sn.y/sc,md=moonMetric(sc);
+  const f=filterParams();S.himmelVor=null;if(!hd||!['nrgf','fnrgf','hochpass'].includes(f.art)||!(f.staerke>0)||!S.moon.ok){S.protMask=null;return hd}
+  const t0=performance.now(),w=hd.w,h=hd.h,P=w*h,sc=hd.s,R=S.moon.r/sc,sn=sunC(),sx=sn.x/sc,sy=sn.y/sc,md=moonMetric(sc);
+  /* Himmel vor dem Filter (v2.22, Standard aus): Himmel am UNGEFILTERTEN Bild messen und je Kanal abziehen, nach unten
+     auf den Rauschboden ε begrenzen; der Filter sieht dann die Korona statt Korona + Himmel (bei 3 R sind sonst ≈ 80 %
+     des Signals Himmel und der Filter verstärkt Himmelsrauschen). Aus: Code wie bis v2.21, pixelgleich. */
+  let rgb=hd.rgb;
+  if(f.himmelVorFilter&&S.p.himmel>0){
+    /* Weicher Boden je Kanal (QA): hs = ½·(x + √(x² + ε²)), ε = 2σ. Glatt und monoton, ≈ x für x ≫ ε, ε/2 bei x = 0,
+       → ε²/(4|x|) für x ≪ 0. Ein harter Boden max(x, ε) setzte ≈ 98 % der Himmelspixel auf genau ε: Ringstreuung s ≈ 0
+       außen und eine Kante, wo die Korona im Rauschen verschwindet. Gleicher Boden in allen Kanälen → neutral (R/G = 1,
+       Protuberanzen-Schutz unberührt). */
+    const hm=profilUndHimmel(hd,true),k=S.p.himmel,sk=hm.sky.map(v=>v*k),eps=2*hm.sig,e2=eps*eps;
+    if(hm.sig>0){rgb=new Float32Array(P*3);const src=hd.rgb;
+      for(let i=0;i<P*3;i++){const x=src[i]-sk[i%3];rgb[i]=0.5*(x+Math.sqrt(x*x+e2))}
+      S.himmelVor={sky:sk,eps,sig:hm.sig,sigR100:hm.sig*R/100}}
+  }
   const L=new Float32Array(P),V0=new Uint8Array(P),V=new Uint8Array(P),rr=new Float32Array(P),th=new Float32Array(P),wm=new Float32Array(P);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,o=i*3,Y=0.2126*rgb[o]+0.7152*rgb[o+1]+0.0722*rgb[o+2],d=md(x,y);
     if(Y>0&&isFinite(Y)){V0[i]=1;L[i]=Math.log(Y);if(d>=1.01*R)V[i]=1}
@@ -634,7 +648,8 @@ function koronaFilter(hd){
   if(f.protSchutz){const pm=protMaske(rgb,w,h,R,md);for(let i=0;i<P;i++)wm[i]*=1-pm[i];S.protMask={w,h,m:pm}}
   let dL;
   if(f.art==='hochpass')dL=kfHochpass(L,V,rr,w,h,R,f.detail);
-  else{const r=kfNRGF(L,V,rr,th,w,h,R,f.art==='fnrgf'?Math.max(0,f.ordnung|0):0);if(!r)return hd;
+  else{const r=kfNRGF(L,V,rr,th,w,h,R,f.art==='fnrgf'?Math.max(0,f.ordnung|0):0);
+    if(!r){S.himmelVor=null;return hd}
     dL=new Float32Array(P);for(let i=0;i<P;i++)dL[i]=r.mbar+r.sbar*(L[i]-r.m[i])/r.s[i]-L[i]}
   const out=new Float32Array(P*3);
   for(let i=0;i<P;i++){const e=V0[i]?Math.exp(clamp(f.staerke*wm[i]*dL[i],-KF.LMAX,KF.LMAX)):1,o=i*3;out[o]=rgb[o]*e;out[o+1]=rgb[o+1]*e;out[o+2]=rgb[o+2]*e}
@@ -1267,7 +1282,7 @@ function mergeFrames(scale,combine){
   if(kap)S.kappaInfo=kappaCombine(out,w,h,scale,rBk,bcA,comb,d0,md,R);
   return {w,h,s:scale,rgb:out,dom,emax};
 }
-/* ---------- Serien per Kappa-Sigma mitteln (v2.22, gleiche Rechnung wie kerne.kappa_mad_block/kappa_block) ----------
+/* ---------- Serien per Kappa-Sigma mitteln (v2.23, gleiche Rechnung wie kerne.kappa_mad_block/kappa_block) ----------
    c(n): Kehrwert des Erwartungswerts der MAD von n Normalwerten (σ = 1), n = 3…32, Monte-Carlo; danach letzter Wert. */
 const KAPPA_CN=[2.204,2.017,1.804,1.764,1.687,1.672,1.633,1.624,1.601,1.596,1.581,1.577,1.566,1.564,1.556,1.553,1.547,1.546,1.540,1.539,1.535,1.534,1.531,1.530,1.527,1.526,1.524,1.523,1.521,1.520];
 const COMBN={mean:'Mittelwert',median:'Median',kappa:'Kappa-Sigma'};
@@ -1363,8 +1378,14 @@ function moonMetric(sc=1){
   if(Math.abs(q-1)<1e-6)return (x,y)=>Math.hypot(x-cx,y-cy);
   return (x,y)=>{const dx=x-cx,dy=y-cy,u=dx*c+dy*sn,v=(-dx*sn+dy*c)*iq;return Math.sqrt(u*u+v*v)};
 }
-function computeProfile(){
-  const hd=S.hdr,sc=hd.s,w=hd.w,h=hd.h,mx=S.moon.cx/sc,my=S.moon.cy/sc,R=S.moon.r/sc,sn=sunC(),cx=sn.x/sc,cy=sn.y/sc;
+/* Radialprofil von S.hdr und Himmel je Kanal (für Radialausgleich und Abzug in der Entwicklung) */
+function computeProfile(){S.prof=profilUndHimmel(S.hdr,false)}
+/* Profil ln(Y) je Ring um die Sonnenmitte und Himmel je Kanal von hd. mitSig: zusätzlich Rauschen σ des Himmels (Grün)
+   für „Himmel vor dem Filter“: Differenzen G(x+d) − G(x) im Himmelsring, d = 0,02 R (≈ 8 px volle Auflösung, darüber
+   kaum noch Korrelation durch Verkleinern/Demosaik, Korona-Struktur auf 0,02 R im Himmelsring vernachlässigbar),
+   σ = 1,4826 · MAD / √2. */
+function profilUndHimmel(hd,mitSig){
+  const sc=hd.s,w=hd.w,h=hd.h,mx=S.moon.cx/sc,my=S.moon.cy/sc,R=S.moon.r/sc,sn=sunC(),cx=sn.x/sc,cy=sn.y/sc;
   const bw=Math.max(1,1.5/sc),nb=Math.ceil(Math.hypot(w,h)/bw)+2;
   const bins=Array.from({length:nb},()=>[]);
   const md=moonMetric(sc);
@@ -1379,7 +1400,7 @@ function computeProfile(){
   const v=new Float64Array(nb).fill(NaN);
   for(let b=0;b<nb;b++){const a=bins[b];if(a.length>=12){a.sort((p,q)=>p-q);v[b]=a[a.length>>1]}}
   let first=-1,last=-1;for(let b=0;b<nb;b++)if(!isNaN(v[b])){if(first<0)first=b;last=b}
-  if(first<0){S.prof={bw,v:new Float64Array(nb),sc};return}
+  if(first<0)return {bw,v:new Float64Array(nb),sc,sky:[0,0,0],sig:0};
   for(let b=0;b<first;b++)v[b]=v[first];for(let b=last+1;b<nb;b++)v[b]=v[last];
   for(let b=first;b<=last;b++)if(isNaN(v[b])){let a=b-1;while(isNaN(v[a]))a--;let c=b+1;while(isNaN(v[c]))c++;v[b]=v[a]+(v[c]-v[a])*(b-a)/(c-a)}
   const sm=new Float64Array(nb);for(let b=0;b<nb;b++){let s=0,c=0;for(let k=-2;k<=2;k++){const q=b+k;if(q>=0&&q<nb){s+=v[q];c++}}sm[b]=s/c}
@@ -1388,19 +1409,23 @@ function computeProfile(){
      überall im Bild ist; Regler „Himmel abziehen“ (0…1,5) skaliert den Abzug. Keine Ebene/kein Verlauf: Bei 300 mm ist
      das Bild nur ≈ 5 R hoch, ein Ebenenfit hätte keine koronafreien Stützstellen und zöge die äußere Korona mit ab. */
   const b2=Math.min(nb-1,Math.round(2*R/bw));let mn=Infinity,bm=-1;for(let b=Math.max(b2,first);b<=last;b++)if(sm[b]<mn){mn=sm[b];bm=b}
-  const sky=[0,0,0];
+  const sky=[0,0,0];let sig=0;
   if(bm>=0){
-    const A=[[],[],[]];
+    const A=[[],[],[]],D=[],d=Math.max(1,Math.round(0.02*R)),ring=(x,y)=>md(x,y)>=R*1.03&&Math.abs(((Math.hypot(x-cx,y-cy)/bw)|0)-bm)<=2;
     for(let y=0;y<h;y+=st)for(let x=st>1?(y/st)&1:0;x<w;x+=st){
-      if(md(x,y)<R*1.03||Math.abs(((Math.hypot(x-cx,y-cy)/bw)|0)-bm)>2)continue;
+      if(!ring(x,y))continue;
       const o=(y*w+x)*3;for(let c=0;c<3;c++)A[c].push(hd.rgb[o+c]);
+      if(mitSig&&x+d<w&&ring(x+d,y))D.push(hd.rgb[o+3*d+1]-hd.rgb[o+1]);
     }
     for(let c=0;c<3;c++){const a=A[c];if(a.length){a.sort((p,q)=>p-q);sky[c]=a[a.length>>1]}}
+    if(D.length>=50){D.sort((p,q)=>p-q);const m=D[D.length>>1],ad=D.map(v=>Math.abs(v-m)).sort((p,q)=>p-q);sig=1.4826*ad[ad.length>>1]/Math.SQRT2}
   }
-  S.prof={bw,v:sm,sc,sky};
+  return {bw,v:sm,sc,sky,sig};
 }
 /* Himmel je Kanal (linear) und seine Helligkeit Y, mit dem Regler skaliert */
-function skyRGB(){const s=S.prof?S.prof.sky:[0,0,0],k=S.p.himmel;return [s[0]*k,s[1]*k,s[2]*k]}
+function skyRGB(){if(S.himmelVor)return [0,0,0];/* schon vor dem Filter abgezogen */const s=S.prof?S.prof.sky:[0,0,0],k=S.p.himmel;return [s[0]*k,s[1]*k,s[2]*k]}
+/* Untergrenze des Radialausgleichs: der abgezogene Himmel (vor oder nach dem Filter) */
+function skyFloorY(){const s=S.himmelVor?S.himmelVor.sky:skyRGB();return 0.2126*s[0]+0.7152*s[1]+0.0722*s[2]}
 function skyY(){const s=skyRGB();return 0.2126*s[0]+0.7152*s[1]+0.0722*s[2]}
 function gainLUT(){
   const pr=S.prof;if(!pr)return null;
@@ -1408,7 +1433,7 @@ function gainLUT(){
   /* Verstärkung aus dem Profil der Korona ohne Himmel, C = P − Himmel, nach unten begrenzt auf den Himmel selbst:
      Wo die Korona schwächer als der Himmel ist, wächst die Verstärkung nicht weiter (sonst nur Rauschen). Ohne Abzug
      (Regler 0) ist das exakt der Ausgleich bis v2.11. */
-  const sky=skyY(),lc=b=>Math.log(Math.max(Math.exp(pr.v[b])-sky,sky,1e-30));
+  const sky=skyY(),fl=skyFloorY(),lc=b=>Math.log(Math.max(Math.exp(pr.v[b])-sky,fl,1e-30));
   const rn=Math.min(n-1,Math.round(S.moon.r/pr.sc*1.25/pr.bw)),ln=lc(rn),cap=Math.log(300);
   for(let b=0;b<n;b++)g[b]=Math.exp(clamp(a*(ln-lc(b)),-cap,cap));
   return g;
@@ -1574,7 +1599,7 @@ async function computeSeries(){
   if(S.busy||S.series.length<2||!S.frames.length)return;
   if(!S.moon.ok){status('Erst den Mond der bearbeiteten Serie finden.',false);return}
   setBusy(true);
-  const save={frames:S.frames,ref:S.ref,moon:{...S.moon},moonInfo:S.moonInfo,hdr:S.hdr,hdrLin:S.hdrLin,prof:S.prof,msg:S.msg,viewFrame:S.viewFrame,useSeries:S.useSeries,calib:S.calib,farbv:S.farbv};
+  const save={frames:S.frames,ref:S.ref,moon:{...S.moon},moonInfo:S.moonInfo,hdr:S.hdr,hdrLin:S.hdrLin,prof:S.prof,himmelVor:S.himmelVor,msg:S.msg,viewFrame:S.viewFrame,useSeries:S.useSeries,calib:S.calib,farbv:S.farbv};
   const tpl=save.frames.map(f=>({zoneA:f.zoneA,zoneB:f.zoneB,evc:f.evc}));
   const notes=[];
   try{
@@ -1616,7 +1641,7 @@ async function computeSeries(){
     if(needLib)await withLib(body);else await body(null);
     checkGlare(refRgb,save.moon,notes);
   }finally{
-    Object.assign(S,{frames:save.frames,ref:save.ref,moon:save.moon,moonInfo:save.moonInfo,hdr:save.hdr,hdrLin:save.hdrLin,prof:save.prof,msg:save.msg,viewFrame:save.viewFrame,calib:save.calib,farbv:save.farbv});
+    Object.assign(S,{frames:save.frames,ref:save.ref,moon:save.moon,moonInfo:save.moonInfo,hdr:save.hdr,hdrLin:save.hdrLin,prof:save.prof,himmelVor:save.himmelVor,msg:save.msg,viewFrame:save.viewFrame,calib:save.calib,farbv:save.farbv});
     S.frames.forEach(f=>f.al||(f.dirty=true));
     setBusy(false);
   }
@@ -2224,7 +2249,7 @@ function buildSliders(){
       sliders[sp.k].sync=()=>{inp.value=toS(get());show()};
       const changed=final=>{show();
         if(sp.sun){if(S.p.filterArt!=='aus')request('filter',1);else{if(S.hdr)computeProfile();request('tone',1)}}
-        else if(sp.filt){if(S.p.filterArt!=='aus')request('filter',1)}
+        else if(sp.filt||(sp.k==='himmel'&&S.p.himmelVorFilter)){if(S.p.filterArt!=='aus')request('filter',1);else request('tone',1)}
         else if(sp.tone)request('tone',1);
         else if(grp==='align'){}
         else request('merge',final?1:2)};
@@ -2246,7 +2271,7 @@ function buildSliders(){
 /* Beschreibung je Regler: [Bedeutung, Wirkung und typische Werte]. Standard, Bereich und Schritt kommen aus SPECS/DEFP. */
 const HELPP={
  ev:['Helligkeit der Entwicklung in Blendenstufen.','+1 EV verdoppelt. Auto-Belichtung setzt die innere Korona auf 0,12 linear; danach meist ±1 EV.'],
- himmel:['Anteil des gemessenen Himmels (je Kanal, dunkelster Profilring ab 2 R), der vor dem Radialausgleich abgezogen wird.','1 = Hintergrund schwarz. 0 = wie bis v2.11 (grauer Hintergrund). > 1 schneidet schwache äußere Korona ab.'],
+ himmel:['Anteil des gemessenen Himmels (je Kanal, dunkelster Profilring ab 2 R), der vor dem Radialausgleich abgezogen wird.','1 = Hintergrund schwarz. 0 = wie bis v2.11 (grauer Hintergrund). > 1 schneidet schwache äußere Korona ab. Mit „Himmel vor dem Filter“ am ungefilterten Bild gemessen und vor dem Filter abgezogen (gleicher Wert zieht dort weniger ab).'],
  alpha:['Radialausgleich: hebt die Korona abhängig vom Abstand zur Sonne an (Bezug 1,25 R).','0 = natürlicher Abfall (außen sehr dunkel), 1 = Profil ganz flach. 0,5–0,9 typisch. Begrenzt auf ×300 und auf die Himmelshelligkeit.'],
  ks:['Stärke der asinh-Kompression (Lichter weich, Schatten angehoben).','Größer = mehr Dynamik sichtbar, flacher. 5–50 typisch; 0,1 ≈ linear.'],
  gam:['Gamma nach der Kompression.','> 1 hellt Schatten auf, < 1 dunkelt sie ab (kann schwache Korona schwarz drücken). Bereich 0,3–1,5 (bis v2.16: 0,8–3), typisch 0,6–1.'],
@@ -2401,6 +2426,7 @@ $('#zero').addEventListener('click',()=>{S.frames.forEach(f=>{f.dx=0;f.dy=0;f.di
 $('#fitmoon').addEventListener('click',async()=>{if(S.busy)return;status('Mond suchen …',true);await tick();fitMoon();setupGeoSliders();$('#alignmsg').textContent='';request('merge',1)});
 $('#ellipse').addEventListener('change',()=>$('#fitmoon').click());
 $('#protschutz').addEventListener('change',e=>{S.p.protSchutz=e.target.checked;if(S.p.filterArt!=='aus')request('filter',1);histWhenIdle('Protuberanzen schützen: '+(e.target.checked?'an':'aus'))});
+$('#himmelvor').addEventListener('change',e=>{S.p.himmelVorFilter=e.target.checked;if(S.p.filterArt!=='aus')request('filter',1);histWhenIdle('Himmel vor dem Filter: '+(e.target.checked?'an':'aus'))});
 $('#protshow').addEventListener('change',()=>request('tone',1));
 $('#filterart').addEventListener('change',e=>{S.p.filterArt=e.target.value;request('filter',1);histWhenIdle('Korona-Filter: '+e.target.selectedOptions[0].textContent)});
 $('#objkorr').addEventListener('change',e=>{S.p.objKorr=e.target.checked;reloadForLens()});
@@ -2479,6 +2505,8 @@ function paramsJSON(){
     mond:{cx:+S.moon.cx.toFixed(3),cy:+S.moon.cy.toFixed(3),r:+S.moon.r.toFixed(3),abplattung:+(1-(S.moon.q||1)).toFixed(5),grosseAchseGrad:+(S.moon.phi||0).toFixed(2),methode:S.moon.src},
     objektiv:objektivJSON(),
     sonnenmitte:{dx:+S.sun.dx.toFixed(2),dy:+S.sun.dy.toFixed(2)},referenzbild:S.ref,parameter:S.p,
+    /* nur wenn „Himmel vor dem Filter“ gewirkt hat: abgezogener Himmel je Kanal, σ und ε in Arbeitsauflösung, σ auf R = 100 px umgerechnet (nur Information) */
+    ...(S.himmelVor?{himmelVorFilter:{himmel:S.himmelVor.sky.map(v=>+v.toPrecision(6)),sigma:+S.himmelVor.sig.toPrecision(6),eps:+S.himmelVor.eps.toPrecision(6),sigmaR100:+S.himmelVor.sigR100.toPrecision(6)}}:{}),
     bilder:S.frames.map((f,i)=>({datei:f.name,t:f.t,evc:f.evc,iso:f.iso,blende:f.ap,belichtungExif:exf[i],belichtungGemessen:f.em||null,zoneA:f.zoneA,zoneB:f.zoneB,dx:+f.dx.toFixed(3),dy:+f.dy.toFixed(3)})),
     serien:S.series.length>1?S.series.map((s,i)=>({name:s.name,dateien:s.files?s.files.map(f=>f.name):[],bearbeitet:i===S.cur,verwendet:!!(s.use&&(s.res||i===S.cur)),drehungGrad:s.res?+s.res.reg.th.toFixed(4):null,versatz:s.res?[+s.res.reg.tx.toFixed(3),+s.res.reg.ty.toFixed(3)]:null,helligkeit:s.res?+s.res.reg.k.toFixed(5):null,mond:s.res?s.res.moon:null,farbversatz:dispJSON(s.farbv)})):[]};
 }
@@ -2524,7 +2552,7 @@ function applyJSON(j,name){
   S.json=j;j.__name=name;/* bleibt gemerkt: gilt auch für danach geladene Bilder (pipeline) */
   if(S.series.length>1&&Array.isArray(j.serien))S.series.forEach(s=>{const x=j.serien.find(q=>q.name===s.name);if(x)s.use=x.verwendet!==false});
   const bild=jsonBilder(j);
-  $('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
+  $('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
   for(const [id,k] of [['#objkorr','objKorr'],['#dispkorr','dispMessen'],['#wbmode','wbMode']]){
     const v=S.p[k];if(v===alt[k])continue;const e=$(id);S.p[k]=alt[k];if(e.type==='checkbox')e.checked=!!v;else e.value=v;e.dispatchEvent(new Event('change'))}
   syncSliders();setupGeoSliders();renderTable();
@@ -2642,7 +2670,7 @@ function histRestore(j){
     sn.ser.forEach((u,k)=>{if(S.series[k])S.series[k].use=u});
     S.useSeries=sn.useSeries&&S.series.some(s=>s.res);
     if(sn.fr.length===S.frames.length)S.frames.forEach((f,k)=>{const a=sn.fr[k];if(f.dx!==a[4]||f.dy!==a[5])f.dirty=true;[f.t,f.evc,f.zoneA,f.zoneB,f.dx,f.dy,f.em]=a});
-    $('#black').checked=sn.black;$('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#ellipse').checked=sn.ell;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
+    $('#black').checked=sn.black;$('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#ellipse').checked=sn.ell;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
     $('#seruse').checked=S.useSeries;$('#sermode').value=S.combMode;
     syncSliders();setupGeoSliders();renderTable();renderSeries();
     H.i=j;S.msg='Historie: '+e.label;

@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.8'
+VERSION = '1.9'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)
@@ -1115,9 +1115,11 @@ def compute_profile(hdr, moon, sun, bw, step):
     return sm
 
 
-def sky_rgb(hdr, moon, sun, prof, bw, step):
+def sky_rgb(hdr, moon, sun, prof, bw, step, oberer_median=False):
     """Himmel je Kanal (wie computeProfile im Tool ab v2.13): Ring mit dem niedrigsten Wert des geglätteten
-    Radialprofils ab 2 R, dort Median von R, G, B über ± 2 Ringe (Mond bis 1,03 R ausgeblendet)."""
+    Radialprofils ab 2 R, dort Median von R, G, B über ± 2 Ringe (Mond bis 1,03 R ausgeblendet).
+    oberer_median: bei gerader Anzahl der obere der beiden mittleren Werte wie im Tool (a[n >> 1]); für „Himmel vor dem
+    Filter“, wo der Wert vor dem ln-Filter wirkt (Mittel der beiden wich im Test 4e-4 relativ ab). Standard wie bis 1.7."""
     R = moon['r']
     b2 = min(len(prof) - 1, round(2 * R / bw))
     bm = b2 + int(np.argmin(prof[b2:]))
@@ -1130,16 +1132,65 @@ def sky_rgb(hdr, moon, sun, prof, bw, step):
     sel = (md >= R * 1.03) & (np.abs(b - bm) <= 2)
     if not sel.any():
         return np.zeros(3)
+    if oberer_median:
+        return np.sort(hdr[ys[sel], xs[sel]], 0)[int(sel.sum()) >> 1].astype(np.float64)
     return np.median(hdr[ys[sel], xs[sel]], 0).astype(np.float64)
 
 
-def gain_lut(prof, alpha, R, bw, sky=0.0):
-    """Radialausgleich: Verstärkung exp(α·(C(1,25 R) − C(r))), C = ln max(e^P − Himmel, Himmel), begrenzt auf ×/÷ 300
-    (gainLUT im Tool). Ohne Himmelsabzug (sky = 0) wie bis Skript 1.3."""
+def himmel_sigma(hdr, moon, sun, prof, bw, step):
+    """Rauschen σ (Grün) im Himmelsring von sky_rgb: Differenzen G(x+d) − G(x), d = max(1, round(0,02 R)) (≈ 8 px bei
+    voller Auflösung, darüber kaum Korrelation durch Demosaik, Korona-Struktur auf 0,02 R dort vernachlässigbar),
+    σ = 1,4826 · MAD / √2. Wie profilUndHimmel(hd, true) im Tool. 0, wenn zu wenige Paare."""
+    R = moon['r']
+    b2 = min(len(prof) - 1, round(2 * R / bw))
+    bm = b2 + int(np.argmin(prof[b2:]))
+    H, W, _ = hdr.shape
+    cx, cy, _, c, sn, iq = moon_args(moon)
+    d = max(1, int(round(0.02 * R)))
+
+    def ring(xs, ys):
+        dx, dy = xs - cx, ys - cy
+        md = np.sqrt((dx * c + dy * sn) ** 2 + ((-dx * sn + dy * c) * iq) ** 2)
+        b = (np.hypot(xs - sun[0], ys - sun[1]) / bw).astype(np.int64)
+        return (md >= R * 1.03) & (np.abs(b - bm) <= 2)
+    ys, xs = np.mgrid[0:H:step, 0:W:step]
+    sel = ring(xs, ys) & (xs + d < W)
+    sel[sel] = ring(xs[sel] + d, ys[sel])
+    if sel.sum() < 50:
+        return 0.0
+    D = hdr[ys[sel], xs[sel] + d, 1].astype(np.float64) - hdr[ys[sel], xs[sel], 1]
+    return float(1.4826 * np.median(np.abs(D - np.median(D))) / math.sqrt(2))
+
+
+def himmel_vor_filter(hdr, moon, sun, himmel, bw, step):
+    """Himmel vor dem Korona-Filter (Skript 1.8 / Tool 2.22, Schalter himmelVorFilter, Standard aus): Himmel je Kanal
+    am UNGEFILTERTEN hdr messen (sky_rgb), mit dem Regler skalieren und abziehen, weicher Boden je Kanal
+    hs = ½·(x + √(x² + ε²)), ε = 2σ (σ aus himmel_sigma in dieser Auflösung). Glatt und monoton: ≈ x für x ≫ ε, ε/2 bei
+    x = 0; ein harter Boden max(x, ε) setzte ≈ 98 % der Himmelspixel auf genau ε (s ≈ 0 außen, Kante im Filter auf ln Y).
+    Gleicher Boden je Kanal → neutral, Protuberanzen-Schutz (R/G) unberührt.
+    Gibt (hs, sky, eps, sigma) zurück; (hdr, 0, 0, 0), wenn kein Rauschen messbar ist."""
+    prof = compute_profile(hdr, moon, sun, bw, step)
+    sky = himmel * sky_rgb(hdr, moon, sun, prof, bw, step, oberer_median=True)
+    sig = himmel_sigma(hdr, moon, sun, prof, bw, step)
+    if not sig > 0:
+        return hdr, np.zeros(3), 0.0, 0.0
+    eps = 2.0 * sig
+    hs = np.empty_like(hdr, dtype=np.float32)
+    for ch in range(3):
+        x = hdr[..., ch].astype(np.float64) - sky[ch]
+        hs[..., ch] = 0.5 * (x + np.sqrt(x * x + eps * eps))
+    return hs, sky, eps, sig
+
+
+def gain_lut(prof, alpha, R, bw, sky=0.0, boden=None):
+    """Radialausgleich: Verstärkung exp(α·(C(1,25 R) − C(r))), C = ln max(e^P − Himmel, Boden), begrenzt auf ×/÷ 300
+    (gainLUT im Tool). Boden = Himmel (Standard) bzw. der schon vor dem Filter abgezogene Himmel (himmelVorFilter, dann
+    sky = 0): Wo die Korona schwächer als der Himmel ist, wächst die Verstärkung nicht weiter. Ohne Himmelsabzug
+    (sky = 0, boden None) wie bis Skript 1.3."""
     n = len(prof)
     rn = min(n - 1, round(R * 1.25 / bw))
     cap = math.log(300)
-    lc = np.log(np.maximum(np.maximum(np.exp(prof) - sky, sky), 1e-30))
+    lc = np.log(np.maximum(np.maximum(np.exp(prof) - sky, sky if boden is None else boden), 1e-30))
     return np.exp(np.clip(alpha * (lc[rn] - lc), -cap, cap)).astype(np.float64)
 
 
@@ -1161,7 +1212,7 @@ def write_preview(path, img16, maxdim=2400):
     open(path, 'wb').write(png)
 
 
-# ====================================================================== Kappa-Sigma (v1.8)
+# ====================================================================== Kappa-Sigma (v1.9)
 KAPPA_BOX = 4  # Radius des Kastens für die σ-Karte in Arbeitspixeln des Tools (Skript: ×F)
 KAPPA_VERSATZ = (1.5, 3.0)  # Ring für den additiven Serien-Versatz: (md − R)/R, also 2,5–4 R vom Mondmittelpunkt
 
@@ -1454,16 +1505,32 @@ def main():
     if a.filter_staerke is not None:
         filt['staerke'] = a.filter_staerke
     dev = hdr
+    step = max(1, int(round(F / 2)))
+    vor = None  # Himmel vor dem Filter: nur mit aktivem Filter und Regler > 0, sonst Weg wie bis 1.7 (pixelgleich)
+    if bool(p.get('himmelVorFilter', False)) and filt['art'] in ('nrgf', 'fnrgf', 'hochpass') and filt['staerke'] > 0 and p.get('himmel', 0.0) > 0:
+        hs, sky_v, eps, sig = himmel_vor_filter(hdr, moon, sun, p['himmel'], bw, step)
+        if sig > 0:
+            dev, vor = hs, {'himmel': [float(v) for v in sky_v], 'sigma': sig, 'eps': eps, 'sigmaR100': sig * moon['r'] / 100}
+            log(f'  Himmel vor dem Filter: {np.round(sky_v, 6)}, σ {sig:.3g}, ε {eps:.3g}')
+        else:
+            log('  Himmel vor dem Filter: Rauschen nicht messbar, Abzug nach dem Filter wie bisher.')
     if filt['art'] != 'aus':
         t_f = time.time()
-        dev = KF.korona_filter(hdr, moon, sun, filt, log)
+        dev = KF.korona_filter(dev, moon, sun, filt, log)
+        hs = None  # Kopie mit Himmelsabzug nicht länger halten (≈ 12 Byte je Pixel)
         log(f'  Korona-Filter {filt["art"].upper()} (Stärke {filt["staerke"]:g}'
             + (f', Ordnung {filt["ordnung"]}' if filt['art'] == 'fnrgf' else '')
             + (f', Detail {filt["detail"]:g}' if filt['art'] == 'hochpass' else '') + (', Protuberanzen geschützt' if filt.get('protSchutz', True) else '') + f'): {time.time() - t_f:.1f} s')
     prot['koronaFilter'] = filt
-    prof = compute_profile(dev, moon, sun, bw, max(1, int(round(F / 2))))
-    sky = p.get('himmel', 0.0) * sky_rgb(dev, moon, sun, prof, bw, max(1, int(round(F / 2))))  # ältere JSON ohne „himmel“: kein Abzug
-    gl = gain_lut(prof, p['alpha'], moon['r'], bw, float(0.2126 * sky[0] + 0.7152 * sky[1] + 0.0722 * sky[2]))
+    prof = compute_profile(dev, moon, sun, bw, step)
+    Yh = lambda v: float(0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2])
+    if vor is None:
+        sky = p.get('himmel', 0.0) * sky_rgb(dev, moon, sun, prof, bw, step)  # ältere JSON ohne „himmel“: kein Abzug
+        gl = gain_lut(prof, p['alpha'], moon['r'], bw, Yh(sky))
+    else:
+        sky = np.zeros(3)  # schon vor dem Filter abgezogen
+        gl = gain_lut(prof, p['alpha'], moon['r'], bw, 0.0, Yh(vor['himmel']))
+        prot['himmelVorFilter'] = vor
     out16 = np.empty((H, W, 3), np.uint16)
     cx, cy, R, c, sn, iq = moon_args(moon)
     K.tone(dev, 2.0 ** p['ev'], p['bp'], p['ks'], p['gam'], p['sat'], gl, 1 / bw, sun[0], sun[1], cx, cy, R, a.mondkante,

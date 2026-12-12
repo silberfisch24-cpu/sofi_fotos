@@ -1,4 +1,4 @@
-"""Kappa-Sigma-Mittelung der Serien (Skript 1.8): synthetische Prüfung der Kerne, ohne RAWs.
+"""Kappa-Sigma-Mittelung der Serien (Skript 1.9): synthetische Prüfung der Kerne, ohne RAWs.
 
 Aufruf (aus vollaufloesung/): python3 tests/kappa_test.py
 Prüft:
