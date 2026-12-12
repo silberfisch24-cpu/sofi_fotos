@@ -46,7 +46,8 @@ TIFF/PNG, in dem das JSON steckt) auf die Original-RAWs an, in voller Sensoraufl
 | `--aufloesung voll\|halb` | `halb` = LibRaw half_size, etwa 4× schneller (zum Probieren) |
 | `--demosaik AHD` | Demosaik-Verfahren in voller Auflösung (AHD, DCB, DHT, AAHD, VNG, PPG, LINEAR) |
 | `--serien json\|alle\|keine` | Serien wie im Tool gewählt, alle im Ordner gefundenen Serien, oder nur die bearbeitete Serie |
-| `--mittelung json\|mittel\|median` | Mittelung der Korona (Zone B) über die Serien |
+| `--mittelung json\|mittel\|median\|kappa` | Mittelung der Korona (Zone B) über die Serien (kappa ab 1.9, siehe unten) |
+| `--kappa` | κ für `--mittelung kappa` (Standard: `parameter.serienKappa` aus dem JSON, sonst 3) |
 | `--neu-ausrichten` | Versätze nicht aus dem JSON übernehmen, sondern ganz neu suchen |
 | `--objektiv auto\|lcp\|lensfun\|aus` | Vignettierung und Farbquerfehler aus dem Objektivprofil (siehe unten), Standard `auto` |
 | `--lcp DATEI` / `--lensfun DATEI` | bestimmtes Adobe-LCP- bzw. Lensfun-XML statt automatischer Wahl |
@@ -194,6 +195,29 @@ Einzelheiten:
   der Stärke (z. B. 0,5–0,8) bleibt ein Teil des natürlichen Abfalls.
 - Laufzeit in voller Auflösung (6984 × 4660): NRGF ≈ 5 s, FNRGF ≈ 20 s, Hochpass ≈ 20 s.
 
+## Serien per Kappa-Sigma mitteln (ab 1.9, Tool v2.23)
+
+Standard bleibt der Mittelwert. Kappa-Sigma ist für viele Serien (bis 18 à 7 Bilder) gedacht und entfernt
+einzelne Ausreißer, die der Mittelwert mitschleppt (kosmische Treffer, Reste von Heißpixeln, Registrierfehler an
+Kanten), ohne den Rauschnachteil des Medians.
+
+| Schritt | Rechnung |
+|---|---|
+| Werte je Pixel | wie beim Mittelwert: Zone-B-Wert der bearbeiteten Serie + jede weitere Serie mit Abdeckung außerhalb ihres Mondkreises `r·(1+d0)` |
+| Entscheidung | auf der Luminanz Y (Rec. 709); verworfen wird immer das ganze RGB-Tripel (keine Farbsprünge) |
+| Serien-Versatz | o_s = Median(Y_s − Y_ref) im Ring 2,5–4 R; der Himmel ändert sich zwischen den Serien (an C2/C3 stark). Nur für die Entscheidung abgezogen, nicht im Ergebnis |
+| σ-Karte | je Pixel s = c(n)·MAD (n Werte), c(n) aus einer Monte-Carlo-Tabelle (n = 3…32); dann Kastenmittel ±4 Arbeitspixel (Skript ±4·F) über gültige Pixel. Bei n = 18 streut die Schätzung ≈ 6 % |
+| Verwerfen | 2 Runden: Zentrum = Median, dann Mittel der Überlebenden; raus, wenn \|Y − o − Zentrum\| > κ·σ. Bleiben weniger als die Hälfte, zählen alle |
+| Ergebnis | Mittel der Original-RGB der Überlebenden. Wird nichts verworfen oder hat ein Pixel nur 2 Werte, ist es exakt der Mittelwert |
+
+Simulation (Gauß, σ eines Bildes = 1, 18 Serien): Mittel 0,236, Median 0,284 (+20 %), Kappa-Sigma κ 3 ≈ 0,24
+(+1…4 %), Fehlwürfe bei reinem Rauschen 0,3 %. Flächiges Streulicht von 1–3 σ je Pixel kann kein
+pixelweises Verfahren entfernen; das macht die Streulicht-Prüfung über 24 Sektoren. Den großen Gewinn bringen
+mehr Serien (18 statt 2: Rauschen ×0,33) und eine Schwarzschwelle `lo` von 0,1 % statt 0,4 %
+(14–21 % weniger Rauschen bei 2–4 R, gemessen; wirkt auch auf Zone A, darum nicht Standard).
+Das Protokoll (`kappa`) nennt je Serie Versatz und Anteil verworfener Werte; über 5 % wird markiert.
+Im Tool rechnet Kappa-Sigma auf der CPU (die GPU-Fusion übernimmt nur Mittelwert/Median bis 8 Serien).
+
 ## Flat-Korrektur
 
 Ein Flat ist nicht nötig, wenn das Objektivprofil passt (siehe oben). Ohne Flat und ohne Profil bliebe die
@@ -232,6 +256,7 @@ Pixel dadurch von 27 841 auf 36 868.
 | Test | Aufruf | Ergebnis |
 |------|--------|----------|
 | rawpy-Pipeline linear, Weißpunkt | `python tests/rawpy_linear_check.py IMG_9380.CR3` | 90D: Abweichung ≤ 1 Digit (voll), ≤ 1,5 Digit (halb), Achsenabschnitt ≤ 1 Digit; alle 17544 gesättigten Rohpixel als Clip markiert |
+| Kappa-Sigma | `python tests/kappa_test.py` | Mittelwert unverändert; Kappa-Sigma = Mittelwert bei 2 Serien und bei κ 100; 18 Serien: Rauschen ×1,007 (Median ×1,20); Ausreißer 30 σ entfernt; Himmelsversatz 3 σ einer Serie: 0,3 % verworfen |
 | Synthetische Regression | `python tests/regression_synthetik.py [Arbeitsordner]` | 3 Serien, Drehung 0/0,6/1,2°, Streulicht in Serie 3; Versätze ≤ 0,18 px, Mond ≤ 0,04 px, Belichtung ≤ 0,7 %, Registrierung ≤ 0,21 px, Serie 3 ausgelassen |
 | Korona-Filter | `python tests/korona_vergleich.py [Ordner von tests/tool_korona.js]` | NRGF macht ein radiales Profil flach (Ringmittel ±0,001), FNRGF entfernt cos 2θ (0,50 → 0,005), Hochpass gleicht Strahlkontraste an (8,8 → 3,2); Tool = Skript bei gleicher Eingabe: \|ln(Tool/Skript)\| ≤ 2·10⁻⁶; mit Himmel vor dem Filter (FNRGF) Himmel, σ, ε ≤ 10⁻³ relativ, Ergebnis 99 % ≤ 10⁻⁶ |
 | Objektiv und Farbversatz | `python tests/objektiv_test.py` | Vignettierung und Farbquerfehler gleich lensfun; LCP-Leser (auch Hochformat); synthetisches Bayer-Mosaik mit bekanntem Versatz: gemessen ≤ 0,08 px daneben, nach Korrektur ≤ 0,16 px Rest |

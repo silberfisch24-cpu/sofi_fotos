@@ -144,7 +144,7 @@ a.dl{color:var(--accent)}
         <div class="sub">Serien</div>
         <div id="serlist"></div>
         <div class="row"><button class="btn primary" id="sercalc" title="Alle Serien fusionieren und auf die Korona ausrichten">Serien berechnen</button></div>
-        <div class="row"><label><input type="checkbox" id="seruse"> kombinieren</label><select id="sermode" aria-label="Korona-Kombination"><option value="mean" selected>Mittelwert</option><option value="median">Median</option></select></div>
+        <div class="row"><label><input type="checkbox" id="seruse"> kombinieren</label><select id="sermode" aria-label="Korona-Kombination"><option value="mean" selected>Mittelwert</option><option value="median">Median</option><option value="kappa">Kappa-Sigma</option></select></div>
         <p class="hint help">Jede Serie wird einzeln zu HDR fusioniert, dann auf die Korona ausgerichtet (Verschiebung und Drehung) und in Zone B gemittelt. Zone A (Rand, Protuberanzen) kommt aus der bearbeiteten Serie. Serien mit Streulicht (Diamantring) werden erkannt und nicht gemittelt.</p>
       </div>
     </div></details>
@@ -248,7 +248,7 @@ a.dl{color:var(--accent)}
     <dt>Bilder je Serie</dt><dd>Standard 7 (1–20). Nur Ersatz, wenn die Serien nicht erkennbar sind (Belichtungszeit weder im EXIF noch im Dateinamen): Dann werden die nach Namen sortierten Dateien in Gruppen dieser Größe geteilt.</dd>
     <dt>Kurve TIFF/JPEG</dt><dd>Tonkurve von Nicht-RAW-Dateien, damit sie linearisiert werden. „automatisch“ liest sie aus der Datei.</dd>
     <dt>Demo / Demo ×3</dt><dd>Künstliche Reihe mit bekannter Wahrheit (×3: drei Serien, eine mit Diamantring).</dd>
-    <dt>Serien</dt><dd>Liste mit Haken „verwenden“. <b>Serien berechnen</b> fusioniert jede Serie, richtet sie an der inneren Korona (1,25–2,5 R) nach Drehung und Versatz aus und erkennt Streulicht. <b>kombinieren</b>: Mittelwert (bestes Rauschen) oder Median (robust gegen Ausreißer), nur in Zone B.</dd>
+    <dt>Serien</dt><dd>Liste mit Haken „verwenden“. <b>Serien berechnen</b> fusioniert jede Serie, richtet sie an der inneren Korona (1,25–2,5 R) nach Drehung und Versatz aus und erkennt Streulicht. <b>kombinieren</b>: Mittelwert (bestes Rauschen), Median (robust, aber ≈20 % mehr Rauschen) oder Kappa-Sigma (ab 3 Werten je Pixel: Ausreißer wie kosmische Treffer oder Registrierkanten fliegen raus, sonst wie Mittelwert, ≈2 % mehr Rauschen; κ unter Fusion). Nur in Zone B. Flächiges Streulicht (Diamantring) fängt die Streulicht-Prüfung, nicht Kappa-Sigma. Den größten Rauschgewinn bringen mehr Serien (18 statt 2: Rauschen ×0,33) und eine Schwarzschwelle von 0,1 %.</dd>
     <dt>Historie</dt><dd>Jeder Schritt mit Vorschau beim Überfahren; Klick stellt ihn wieder her. Zurück/Vor (Strg+Z / Strg+Umschalt+Z), Leeren.</dd>
     <dt>Info</dt><dd>Bildzahl, Größen, Rechner, Zeiten, Hot-Pixel, Mond (Mitte, Radius), Randgüte, Abplattung, Weißabgleich, letzte Meldung.</dd>
   </dl>
@@ -1471,13 +1471,13 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.22';
+const VERSION='2.23';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
   moon:{cx:0,cy:0,r:100,q:1,phi:0,ok:false,src:''},sun:{dx:0,dy:0},hdr:null,prof:null,needAuto:false,msg:'',color:null,calib:null,
   side:{},series:[],cur:0,useSeries:false,perSeries:7,combMode:'mean',srcInfo:null,
-  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0.009,ks:4.5,gam:0.8,alpha:0.4,himmel:0.6,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true,filterArt:'fnrgf',filterStaerke:0.55,filterOrdnung:12,filterDetail:2,protSchutz:true,himmelVorFilter:false}};
+  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0.009,ks:4.5,gam:0.8,alpha:0.4,himmel:0.6,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true,filterArt:'fnrgf',filterStaerke:0.55,filterOrdnung:12,filterDetail:2,protSchutz:true,himmelVorFilter:false,serienKappa:3}};
 /* Entwicklungs-Standard ab v2.16 = Christians Einstellung vom 10.12.2026 (Serie 9380–9386); EV setzt beim Laden die Auto-Belichtung. */
 window.__S=S;
 const DEFP=JSON.parse(JSON.stringify(S.p));/* Standardwerte für das Handbuch */
@@ -2707,8 +2707,10 @@ function mergeFrames(scale,combine){
   const rA=new Float64Array(4),rB=new Float64Array(4);
   const same=idxA.length===idxB.length&&idxA.every((v,i)=>v===idxB[i]);
   const comb=combine&&S.useSeries?S.series.filter(s=>s.use&&s.res):[];
-  const vals=new Float64Array((comb.length+1)*3),med=S.combMode==='median';
+  const vals=new Float64Array((comb.length+1)*3),med=S.combMode==='median',kap=S.combMode==='kappa'&&comb.length>0;
   const tmp=[];
+  /* Kappa-Sigma braucht zwei Durchgänge (σ-Karte aus allen Pixeln): hier nur Zone-B-Wert rB und Gewicht bc merken */
+  const rBk=kap?new Float32Array(w*h*3):null,bcA=kap?new Float32Array(w*h):null;
   for(let y=0;y<h;y++){
     const py=y*scale;
     for(let x=0;x<w;x++){
@@ -2720,7 +2722,10 @@ function mergeFrames(scale,combine){
       else{grp(idxA,p,rA);grp(idxB,p,rB);haveB=true;r=rA[0]*(1-beta)+rB[0]*beta;g=rA[1]*(1-beta)+rB[1]*beta;b=rA[2]*(1-beta)+rB[2]*beta;dm=beta<0.5?rA[3]:rB[3]}
       if(comb.length){
         const bc=sstep(d0,d1,d);
-        if(bc>0){
+        if(bc>0&&kap){
+          if(!haveB)grp(idxB,p,rB);
+          rBk[o*3]=rB[0];rBk[o*3+1]=rB[1];rBk[o*3+2]=rB[2];bcA[o]=bc;
+        }else if(bc>0){
           if(!haveB)grp(idxB,p,rB);
           let cnt=1;vals[0]=rB[0];vals[1]=rB[1];vals[2]=rB[2];
           for(const s of comb){
@@ -2741,7 +2746,87 @@ function mergeFrames(scale,combine){
       out[o*3]=r;out[o*3+1]=g;out[o*3+2]=b;dom[o]=dm;
     }
   }
+  if(kap)S.kappaInfo=kappaCombine(out,w,h,scale,rBk,bcA,comb,d0,md,R);
   return {w,h,s:scale,rgb:out,dom,emax};
+}
+/* ---------- Serien per Kappa-Sigma mitteln (v2.23, gleiche Rechnung wie kerne.kappa_mad_block/kappa_block) ----------
+   c(n): Kehrwert des Erwartungswerts der MAD von n Normalwerten (σ = 1), n = 3…32, Monte-Carlo; danach letzter Wert. */
+const KAPPA_CN=[2.204,2.017,1.804,1.764,1.687,1.672,1.633,1.624,1.601,1.596,1.581,1.577,1.566,1.564,1.556,1.553,1.547,1.546,1.540,1.539,1.535,1.534,1.531,1.530,1.527,1.526,1.524,1.523,1.521,1.520];
+const COMBN={mean:'Mittelwert',median:'Median',kappa:'Kappa-Sigma'};
+const KAPPA_BOX=4;            /* Radius des σ-Kastens in Arbeitspixeln */
+const KAPPA_VERSATZ=[1.5,3];  /* Ring für den Serien-Versatz: (md − R)/R, also 2,5–4 R */
+/* Median der ersten n Werte von a (a wird sortiert); gerade n: Mittel der beiden mittleren (wie np.median) */
+function medianN(a,n){const t=a.subarray(0,n).sort();return n&1?t[n>>1]:0.5*(t[n/2-1]+t[n/2])}
+/* out enthält die Fusion ohne Serien; rBk/bcA den Zone-B-Wert und das Übergangsgewicht je Ausgabepixel.
+   1) Versatz o_s = Median(Y_s − Y_ref) im Ring 2,5–4 R (Himmel ändert sich zwischen den Serien; nur für die Entscheidung).
+   2) σ-Karte: s = c(n)·MAD der versatzbereinigten Luminanzen, Kastenmittel (2·KAPPA_BOX+1)² über gültige Pixel.
+   3) Je Pixel zwei Runden (Zentrum Median, dann Mittel der Überlebenden), verwerfen bei |Y − o − Zentrum| > κσ,
+      mindestens ceil(n/2) bleiben, sonst alle. Ergebnis = Mittel der Original-RGB der Überlebenden
+      (wird nichts verworfen oder n < 3, exakt der Mittelwert). Ganze RGB-Tripel, damit keine Farbsprünge entstehen. */
+function kappaCombine(out,w,h,scale,rBk,bcA,comb,d0,md,R){
+  const W=S.W,ns=comb.length+1,kap=S.p.serienKappa||3;
+  const Yof=(a,i)=>0.2126*a[i]+0.7152*a[i+1]+0.0722*a[i+2];
+  const offs=new Float64Array(ns);
+  for(let j=0;j<comb.length;j++){
+    const res=comb[j].res,dv=[];
+    for(let y=0;y<h;y+=2)for(let x=0;x<w;x+=2){
+      const o=y*w+x;if(!(bcA[o]>0))continue;
+      const px=x*scale,py=y*scale,p=py*W+px,d=(md(px,py)-R)/R;
+      if(d<KAPPA_VERSATZ[0]||d>KAPPA_VERSATZ[1]||!res.cov[p])continue;
+      dv.push(Yof(res.rgb,p*3)-Yof(rBk,o*3));
+    }
+    if(dv.length>=100){const t=Float64Array.from(dv);offs[j+1]=medianN(t,t.length)}
+  }
+  const vals=new Float64Array(ns*3),Ys=new Float64Array(ns),ids=new Int32Array(ns),tmp=new Float64Array(ns),keep=new Uint8Array(ns);
+  const gather=(x,y,o)=>{
+    const px=x*scale,py=y*scale,p=py*W+px;
+    vals[0]=rBk[o*3];vals[1]=rBk[o*3+1];vals[2]=rBk[o*3+2];Ys[0]=Yof(vals,0);ids[0]=0;
+    let n=1;
+    for(let j=0;j<comb.length;j++){
+      const res=comb[j].res;if(!res.cov[p])continue;
+      if(Math.hypot(px-res.mc.cx,py-res.mc.cy)<res.mc.r*(1+d0))continue;
+      vals[n*3]=res.rgb[p*3];vals[n*3+1]=res.rgb[p*3+1];vals[n*3+2]=res.rgb[p*3+2];Ys[n]=Yof(vals,n*3)-offs[j+1];ids[n]=j+1;n++;
+    }
+    return n;
+  };
+  /* 1. Durchgang: σ je Pixel */
+  const sraw=new Float32Array(w*h).fill(NaN);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const o=y*w+x;if(!(bcA[o]>0))continue;
+    const n=gather(x,y,o);if(n<3)continue;
+    tmp.set(Ys.subarray(0,n));const m=medianN(tmp,n);
+    for(let q=0;q<n;q++)tmp[q]=Math.abs(Ys[q]-m);
+    sraw[o]=KAPPA_CN[Math.min(n,KAPPA_CN.length+2)-3]*medianN(tmp,n);
+  }
+  /* Kastenmittel über gültige Werte, getrennt nach Zeilen und Spalten (Rand = ungültig, wie scipy mode='constant') */
+  const r=Math.max(1,Math.round(KAPPA_BOX/scale)),num=new Float64Array(w*h),den=new Float64Array(w*h),n2=new Float64Array(w*h),d2=new Float64Array(w*h);
+  for(let i=0;i<w*h;i++){const v=sraw[i];if(v===v){num[i]=v;den[i]=1}}
+  for(let y=0;y<h;y++){let a=0,b=0;const ro=y*w;
+    for(let x=-r;x<w;x++){const xi=x+r,xo=x-r-1;if(xi<w){a+=num[ro+xi];b+=den[ro+xi]}if(xo>=0){a-=num[ro+xo];b-=den[ro+xo]}if(x>=0){n2[ro+x]=a;d2[ro+x]=b}}}
+  const sig=new Float32Array(w*h);
+  for(let x=0;x<w;x++){let a=0,b=0;
+    for(let y=-r;y<h;y++){const yi=y+r,yo=y-r-1;if(yi<h){a+=n2[yi*w+x];b+=d2[yi*w+x]}if(yo>=0){a-=n2[yo*w+x];b-=d2[yo*w+x]}if(y>=0)sig[y*w+x]=b>1e-9?a/b:NaN}}
+  /* 2. Durchgang: verwerfen und mitteln */
+  const rej=new Float64Array(ns),tot=new Float64Array(ns);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const o=y*w+x,bc=bcA[o];if(!(bc>0))continue;
+    const n=gather(x,y,o);if(n<2)continue;
+    keep.fill(1,0,n);
+    const sg=sig[o];
+    if(n>=3&&sg>0&&isFinite(sg)){
+      const lim=kap*sg;tmp.set(Ys.subarray(0,n));let cen=medianN(tmp,n);
+      for(let it=0;it<2;it++){
+        let k=0;for(let q=0;q<n;q++){keep[q]=Math.abs(Ys[q]-cen)<=lim?1:0;k+=keep[q]}
+        if(k<((n+1)>>1)){keep.fill(1,0,n);break}
+        cen=0;for(let q=0;q<n;q++)if(keep[q])cen+=Ys[q];cen/=k;
+      }
+    }
+    let k=0,mr=0,mg=0,mb=0;
+    for(let q=0;q<n;q++){tot[ids[q]]++;if(keep[q]){k++;mr+=vals[q*3];mg+=vals[q*3+1];mb+=vals[q*3+2]}else rej[ids[q]]++}
+    out[o*3]+=bc*(mr/k-rBk[o*3]);out[o*3+1]+=bc*(mg/k-rBk[o*3+1]);out[o*3+2]+=bc*(mb/k-rBk[o*3+2]);
+  }
+  const names=[S.series[S.cur]?S.series[S.cur].name:'bearbeitete Serie',...comb.map(s=>s.name)];
+  return {kappa:kap,kastenRadiusPx:r,serien:names.map((nm,i)=>({name:nm,versatzY:offs[i],verworfenAnteil:tot[i]?rej[i]/tot[i]:0}))};
 }
 /* Neue Fusion übernehmen: S.hdrLin = linear, S.hdr = mit Korona-Filter (oder dasselbe Objekt) */
 function setHDR(hd){S.hdrLin=hd;S.hdr=koronaFilter(hd);computeProfile()}
@@ -2749,6 +2834,7 @@ function doMerge(scale){
   const t0=performance.now();
   const hd=mergeFrames(scale,true);if(!hd)return;
   setHDR(hd);
+  if(S.combMode==='kappa'&&S.useSeries)renderSeries();
   S.lastMs=Math.round(performance.now()-t0);
 }
 const sunC=()=>({x:S.moon.cx+S.sun.dx,y:S.moon.cy+S.sun.dy});
@@ -3246,10 +3332,10 @@ function updateInfo(){
   set('load',S.decodeMs?`RAW ${S.decodeMs} ms${S.alignMs?` · Verschieben ${S.alignMs} ms`:''}`:(S.alignMs?`Verschieben ${S.alignMs} ms`:'–')+(S.hotN?` · ${S.hotN} Hot-Pixel`:''));
   const mi=S.moonInfo;set('moon',mi?mi.pos:'–');set('limb',mi?mi.how:'–');set('ell',mi?mi.ell:'–');
   const used=S.series.filter(x=>x.use&&x.res).length;
-  set('ser',ns>1?(S.useSeries?`${1+used} von ${ns} kombiniert (${S.combMode==='median'?'Median':'Mittelwert'})`:`${ns} Serien, nicht kombiniert`):'–');
+  set('ser',ns>1?(S.useSeries?`${1+used} von ${ns} kombiniert (${COMBN[S.combMode]||'Mittelwert'})`:`${ns} Serien, nicht kombiniert`):'–');
   /* Zeile über „Export (volle Auflösung)“: dieselbe Auswahl wie im Skript (bearbeitete Serie + verwendete gerechnete Serien, nur wenn kombiniert) */
   const cs=S.series[S.cur],nm=s=>`${s.name} (${s.files?s.files.length:S.frames.length} Bilder)`,vw=$('#vollwas');
-  if(vw)vw.textContent=!n?'':ns<2?`Exportiert: ${n} Bilder`:S.useSeries?`Exportiert: ${1+used} Serien kombiniert (${S.combMode==='median'?'Median':'Mittelwert'}): `+S.series.filter((s,i)=>i===S.cur||(s.use&&s.res)).map(nm).join(', '):`Exportiert: nur ${nm(cs)}, nicht kombiniert`;
+  if(vw)vw.textContent=!n?'':ns<2?`Exportiert: ${n} Bilder`:S.useSeries?`Exportiert: ${1+used} Serien kombiniert (${COMBN[S.combMode]||'Mittelwert'}): `+S.series.filter((s,i)=>i===S.cur||(s.use&&s.res)).map(nm).join(', '):`Exportiert: nur ${nm(cs)}, nicht kombiniert`;
   set('wb',!S.color?'–':(S.frames.some(f=>f.color)?{ref:'wie Referenzbild',day:'Tageslicht',each:'pro Bild'}[S.p.wbMode]:'keine RAW-Farbdaten'));
 }
 function setBusy(b){S.busy=b;document.querySelectorAll('aside button, #ftable button').forEach(x=>x.disabled=b);$('#busy').hidden=!b;if(!b)headIdle()}
@@ -3542,7 +3628,8 @@ async function gpuRead(src,size){
 async function gpuMerge(combine){
   const fr=S.frames,n=fr.length;if(!n||n>16)return null;
   const comb=combine&&S.useSeries?S.series.filter(s=>s.use&&s.res):[];
-  if(comb.length>8)return null;
+  /* Kappa-Sigma braucht die σ-Karte aus einem zweiten Durchgang: nur auf der CPU (mergeFrames) */
+  if(comb.length>8||(comb.length&&S.combMode==='kappa'))return null;
   ensureAligned();
   const dev=GPU.dev,W=S.W,H=S.H,P=W*H,ex=exps();
   let idxA=[],idxB=[];fr.forEach((f,i)=>{if(f.zoneA)idxA.push(i);if(f.zoneB)idxB.push(i)});
@@ -3606,7 +3693,7 @@ const SPECS={
  moon:[{k:'cx',l:'Mitte x',min:0,max:1000,fs:0.01,geo:1,u:'px'},{k:'cy',l:'Mitte y',min:0,max:1000,fs:0.01,geo:1,u:'px'},{k:'r',l:'Radius',min:10,max:500,fs:0.01,geo:1,u:'px'},{k:'q',l:'Abplattung',min:0.95,max:1,fs:0.01,o:100,m:-100,geo:1,u:'%'},{k:'phi',l:'Achswinkel',min:-90,max:90,fs:0.1,geo:1,u:'°'},
    {k:'sdx',l:'Sonnenmitte Δx',min:-30,max:30,fs:0.01,sun:'dx',u:'px',tone:1},{k:'sdy',l:'Sonnenmitte Δy',min:-30,max:30,fs:0.01,sun:'dy',u:'px',tone:1}],
  filter:[{k:'filterStaerke',l:'Filter-Stärke',min:0,max:1,fs:0.01,filt:1},{k:'filterOrdnung',l:'FNRGF-Ordnung',min:1,max:16,fs:1,filt:1},{k:'filterDetail',l:'Hochpass-Detail',min:0.5,max:4,fs:0.01,filt:1}],
- merge:[{k:'lo',l:'Schwarzschwelle',min:0.001,max:0.03,fs:0.01,m:100,u:'%'},{k:'hi',l:'Sättigungsgrenze',min:0.6,max:1,fs:0.01,m:100,u:'%'},{k:'k',l:'Gewicht lang',min:0,max:2,fs:0.01},{k:'d0',l:'Übergang ab',min:0,max:1.5,fs:0.005,u:'R'},{k:'d1',l:'Übergang bis',min:0.02,max:2,fs:0.005,u:'R'}],
+ merge:[{k:'lo',l:'Schwarzschwelle',min:0.001,max:0.03,fs:0.01,m:100,u:'%'},{k:'hi',l:'Sättigungsgrenze',min:0.6,max:1,fs:0.01,m:100,u:'%'},{k:'k',l:'Gewicht lang',min:0,max:2,fs:0.01},{k:'d0',l:'Übergang ab',min:0,max:1.5,fs:0.005,u:'R'},{k:'d1',l:'Übergang bis',min:0.02,max:2,fs:0.005,u:'R'},{k:'serienKappa',l:'Kappa (Serien)',min:2,max:5,fs:0.1,u:'σ'}],
  tone:[{k:'ev',l:'Belichtung',min:-20,max:10,fs:0.01,u:'EV',tone:1},{k:'himmel',l:'Himmel abziehen',min:0,max:1.5,fs:0.01,tone:1},{k:'alpha',l:'Radialausgleich',min:0,max:1.5,fs:0.01,tone:1},{k:'ks',l:'Kompression',min:0.1,max:1000,fs:0.1,log:1,tone:1},{k:'gam',l:'Gamma',min:0.3,max:1.5,fs:0.01,tone:1},{k:'bp',l:'Schwarzpunkt',min:0,max:0.2,fs:0.0005,tone:1},{k:'sat',l:'Farbsättigung',min:0,max:2.5,fs:0.01,tone:1}]
 };
 const sliders={};
@@ -3664,6 +3751,7 @@ const HELPP={
  hi:['Sättigungsgrenze, gemessen am größten Rohkanal.','Darüber zählt ein Bild nicht mehr (Weichblende 15 Prozentpunkte darunter). 90–95 %; zu hoch = Farbsäume an hellen Rändern.'],
  k:['Gewicht langer Belichtungen ∝ (t/t_max)^k.','1 = optimal bei Photonenrauschen. 0 = alle gleich (mehr Rauschen), 2 = lange stärker.'],
  d0:['Beginn des Übergangs Zone A → B, Abstand vom Mondrand in R.','Innerhalb nur A-Bilder (scharfer Rand, Protuberanzen). Wirkt nur, wenn A und B verschieden sind.'],
+ serienKappa:['Nur bei Serien-Kombination „Kappa-Sigma“: Ein Serienwert fliegt raus, wenn er mehr als κ·σ vom Mittel abweicht.','3 = Standard (0,3 % Fehlwürfe bei reinem Rauschen, ≈2 % mehr Rauschen als Mittelwert). Kleiner = strenger, aber mehr Rauschen.'],
  d1:['Ende des Übergangs Zone A → B in R.','Außerhalb nur B-Bilder. Breiterer Übergang = weicher; mit Serien beginnt dort auch die Mittelung.'],
  cx:['Mondmitte x (Arbeitspixel).','Von der Mondsuche gesetzt; von Hand nur bei Fehlschlag.'],cy:['Mondmitte y (Arbeitspixel).','Wie Mitte x.'],
  r:['Mondradius (Arbeitspixel), Einheit aller „R“-Angaben.','Von der Mondsuche.'],
@@ -3733,7 +3821,10 @@ function renderSeries(){
   host.innerHTML=S.series.map((s,i)=>{
     const r=s.res&&s.res.reg;
     const gl=s.glare>0.35?` <span class="warn">· Streulicht ×${Math.exp(s.glare).toFixed(1)}</span>`:'';
-    const info=(i===S.cur?'liefert Rand und Protuberanzen':r?`${r.th.toFixed(2)}° · ${r.tx.toFixed(1)}/${r.ty.toFixed(1)} px · ×${r.k.toFixed(2)}`:'noch nicht gerechnet')+gl;
+    /* Kappa-Sigma: Anteil verworfener Werte dieser Serie (über 5 % auffällig) */
+    const ki=S.useSeries&&S.combMode==='kappa'&&S.kappaInfo?S.kappaInfo.serien.find(x=>x.name===s.name):null;
+    const kv=ki?` · κσ ${(100*ki.verworfenAnteil).toFixed(1)} % verworfen`:'',kw=ki&&ki.verworfenAnteil>0.05?`<span class="warn">${kv}</span>`:kv;
+    const info=(i===S.cur?'liefert Rand und Protuberanzen':r?`${r.th.toFixed(2)}° · ${r.tx.toFixed(1)}/${r.ty.toFixed(1)} px · ×${r.k.toFixed(2)}`:'noch nicht gerechnet')+kw+gl;
     return `<div class="row"><label><input type="checkbox" data-s="${i}" ${s.use||i===S.cur?'checked':''} ${i===S.cur?'disabled':''}> ${esc(s.name)}${s.files?` (${s.files.length} Bilder)`:''}</label><span style="flex:1"></span><button class="btn ic" data-sedit="${i}" ${i===S.cur?'disabled':''} title="Diese Serie bearbeiten (liefert Rand und Protuberanzen)">${i===S.cur?'aktiv':'wählen'}</button></div><div class="info" title="${info.replace(/<[^>]+>/g,'')}">${info}</div>`;
   }).join('');
 }
