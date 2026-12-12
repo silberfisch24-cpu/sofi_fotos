@@ -520,8 +520,8 @@ def bericht(m, path):
          f'- Repo-Stand: {m["stand"]}, testvarianten.py {m["testvarianten"]}',
          f'- Basis-JSON: `{m["parameter"]}` (Hash {m["parameterHash"]})',
          f'- RAWs: `{m["ordner"]}`',
-         f'- Referenz: ' + (f'vom {m["referenz"]["datum"]}, Stand {m["referenz"]["stand"]}' if m['referenz'] else 'keine'),
-         f'- Mond (Basis, Ausgabepixel): ' + (f'cx {m["mond"]["cx"]:.1f}, cy {m["mond"]["cy"]:.1f}, R {m["mond"]["r"]:.1f}' if m['mond'] else '–'),
+         '- Referenz: ' + (f'vom {m["referenz"]["datum"]}, Stand {m["referenz"]["stand"]}' if m['referenz'] else 'keine'),
+         '- Mond (Basis, Ausgabepixel): ' + (f'cx {m["mond"]["cx"]:.1f}, cy {m["mond"]["cy"]:.1f}, R {m["mond"]["r"]:.1f}' if m['mond'] else '–'),
          '- „gleich“ heißt pixelgleich im 16-Bit-Bild (keine einzige Stufe Unterschied). Abweichungen in 16-Bit-Stufen (65535 = weiß).', '',
          '## Ergebnis', '', '| Variante | Beschreibung | Zeit | zur Basis | Erwartung | zur Referenz | OK |', '|---|---|---|---|---|---|---|']
     for e in m['varianten']:
