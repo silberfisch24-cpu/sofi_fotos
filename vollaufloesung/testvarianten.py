@@ -44,7 +44,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 VOLL = os.path.join(HERE, 'finsternis_voll.py')
-VERSION = '1.2'
+VERSION = '1.3'
 
 # Ringe um die Mondmitte in Mondradien R für die Kennzahlen.
 # 1,00–1,05: Chromosphäre/Protuberanzen und innerster Rand, 1,05–1,3: innere Korona (dort wirken
@@ -473,6 +473,9 @@ def main():
         if mond is None:
             mond = {'cx': m['cx'], 'cy': m['cy'], 'r': m['r']}     # Ringe/Ausschnitte für alle Varianten gleich (von der Basis)
         e['mond'] = {k: m[k] for k in ('cx', 'cy', 'r')}
+        if name == 'basis':     # Skript 1.12: Abweichung zur Tool-Vorschau und Plausibilitäts-Hinweise je Serie
+            e['serienTool'] = [{'name': ps.get('name'), 'abweichungTool': ps.get('abweichungTool'), 'hinweis': ps.get('hinweis')}
+                               for ps in prot.get('serien', []) if ps.get('abweichungTool') or ps.get('hinweis')]
         e['kennzahlen'] = kennzahlen(img, mond)
         aus = ausschnitte(img, mond, defs, lauf, name)
         for k, b in aus.items():
@@ -601,6 +604,21 @@ def bericht(m, path):
             L.append(f'| {e["name"]} | {f0(g["dauerS"], "{:.1f}")} | {f0(g.get("spitzeProzessMB") or g.get("rssMaxMB"))} | '
                      f'{f0(g["prozessCpuMittel"])} ({f0(g["prozessCpuMittel"] / nk if g["prozessCpuMittel"] is not None else None)} %) | '
                      f'{f0(g["gpuMittel"])}/{f0(g["gpuMax"])} | {f0(g["gpuSpeicherMaxMB"])} |')
+    st = next((e.get('serienTool') for e in m['varianten'] if e['name'] == 'basis'), None)
+    if st:
+        L += ['', '## Vorschau (Tool) gegen Export, Basis', '',
+              'Skript minus Tool-JSON je weiterer Serie. „weicht ab“ ab 0,05° oder 0,5 Arbeitspixeln; Hinweis = Plausibilitätsprüfung.', '',
+              '| Serie | Drehung ° | Versatz Arbeitspx | Helligkeit % | Mond Arbeitspx (x, y, r) | Hinweis |', '|---|---:|---:|---:|---:|---|']
+        for x in st:
+            a = x.get('abweichungTool') or {}
+            dv = a.get('versatzArbeitspx')
+            mo = a.get('mondArbeitspx')
+            L.append(f'| {x["name"]} | ' + (f'{a["drehungGrad"]:+.3f}' if 'drehungGrad' in a else '–')
+                     + (' ⚠' if a.get('vorschauWeichtAb') else '') + ' | '
+                     + (f'{dv[0]:+.2f}, {dv[1]:+.2f}' if dv else '–') + ' | '
+                     + (f'{100 * a["helligkeitRel"]:+.2f}' if 'helligkeitRel' in a else '–') + ' | '
+                     + (f'{mo[0]:+.2f}, {mo[1]:+.2f}, {mo[2]:+.2f}' if mo else '–') + ' | '
+                     + (', '.join(x.get('hinweis') or []) or '–') + ' |')
     L += ['', '## Kennzahlen je Ring (R = Mondradius, Helligkeit Y 0…1 im entwickelten Bild)', '',
           'Rauschen = σ aus dem Laplace-Rest (Struktur zählt teilweise mit, also nur relativ zwischen Varianten vergleichen).', '']
     ringe = m['ringeR']
