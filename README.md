@@ -116,6 +116,11 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
   außerhalb 0,75–1,33, Kappa-Sigma > 20 % verworfen). Das Skript schreibt je Serie `abweichungTool` (Skript minus
   Tool-JSON: Drehung, Versatz und Mond in Arbeitspixeln, Helligkeit) und `hinweis` ins Protokoll; testvarianten
   zeigt beides im Bericht („Vorschau gegen Export“).
+- Farbversatz für alle Serien gleich (v2.29/Skript 1.14, Schalter `farbvEinheitlich`, Standard aus):
+  `node tests/tool_farbv.js RAWORDNER` (zwei CR3-Serien; aus misst je Serie, an übernimmt den Wert der bearbeiteten
+  Serie, aus → an → aus bitgleich). Varianten `farbv_einheitlich_aus/_an` im Katalog.
+- Kappa im Export wie Vorschau (v2.30/Skript 1.15, Schalter `kappaArbeitspixel`, Standard aus): nur Vollexport;
+  Test `python vollaufloesung/tests/kappa_test.py` (Fälle 7–8), Varianten `kappa_arbeitspixel_aus/_an`.
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 

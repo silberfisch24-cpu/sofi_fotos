@@ -145,6 +145,7 @@ a.dl{color:var(--accent)}
         <div id="serlist"></div>
         <div class="row"><button class="btn primary" id="sercalc" title="Alle Serien fusionieren und auf die Korona ausrichten">Serien berechnen</button></div>
         <div class="row"><label><input type="checkbox" id="seruse"> kombinieren</label><select id="sermode" aria-label="Korona-Kombination"><option value="mean" selected>Mittelwert</option><option value="median">Median</option><option value="kappa">Kappa-Sigma</option></select></div>
+        <div class="row"><label title="Nur Vollexport, nur Kappa-Sigma (Standard aus): Der Export entscheidet auf Kastenmitteln von etwa einem Arbeitspixel wie die Vorschau. Ohne den Schalter rauscht jedes Ausgabepixel stärker, flächiges Streulicht fällt weniger auf, und der Export verwirft davon deutlich weniger als die Vorschau zeigt (Serie 18: 37 % statt 74 %). Einzelne Ausreißerpixel fängt dann nur noch der Hot-Pixel-Filter."><input type="checkbox" id="kappaap"> Kappa im Export wie Vorschau</label></div>
         <p class="hint help">Jede Serie wird einzeln zu HDR fusioniert, dann auf die Korona ausgerichtet (Verschiebung und Drehung) und in Zone B gemittelt. Zone A (Rand, Protuberanzen) kommt aus der bearbeiteten Serie. Serien mit Streulicht (Diamantring) werden erkannt und nicht gemittelt.</p>
       </div>
     </div></details>
@@ -197,7 +198,7 @@ a.dl{color:var(--accent)}
     <details class="pn" data-k="mond" open><summary>Mond</summary><div class="pb">
       <div class="row"><button class="btn" id="fitmoon">Mond suchen</button><button class="btn" id="clickmoon">Mitte anklicken</button></div>
       <div class="row"><label title="Vignettierung und Farbquerfehler aus dem Objektivprofil (Lensfun, oder eine Adobe-LCP-Datei mit den Bildern hineinziehen); Rot/Blau auf die Mitte der Bayer-Blöcke"><input type="checkbox" id="objkorr" checked> Objektivprofil</label>
-        <label title="Versatz von Rot und Blau gegen Grün am Mondrand messen und korrigieren (atmosphärische Dispersion bei tiefem Sonnenstand)"><input type="checkbox" id="dispkorr" checked> Farbversatz</label></div>
+        <label title="Versatz von Rot und Blau gegen Grün am Mondrand messen und korrigieren (atmosphärische Dispersion bei tiefem Sonnenstand)"><input type="checkbox" id="dispkorr" checked> Farbversatz</label> <label title="Farbversatz nur an der bearbeiteten Serie messen und für alle weiteren Serien übernehmen (Standard aus). Die Dispersion ändert sich während der Totalität nur um ≈ 0,04 px, eine Einzelmessung je Serie streut 0,12–0,3 px; bei weiteren Serien wirkt sie nur in der Korona (Zone B). Spart im Vollauflösungs-Skript ≈ 6 s je Serie."><input type="checkbox" id="farbveinh"> für alle Serien gleich</label></div>
       <p class="hint" id="objinfo"></p>
       <div class="row"><label title="Erlaubt eine leicht elliptische Mondscheibe; bei tiefem Sonnenstand staucht die Refraktion das Bild senkrecht"><input type="checkbox" id="ellipse" checked> Abplattung zulassen</label></div>
       <div id="sl-moon"></div>

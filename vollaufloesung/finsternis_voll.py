@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.13'
+VERSION = '1.15'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)
@@ -875,13 +875,17 @@ def moon_args(m):
 
 # ====================================================================== eine Serie
 def process_series(K, files, p, color, F, half, demosaic, threads, tpl=None, ref=None, init_shift=None,
-                   init_moon=None, ellipse=True, t_override=None, label='', flat=None, korr=None, farbversatz='auto'):
+                   init_moon=None, ellipse=True, t_override=None, label='', flat=None, korr=None, farbversatz='auto', disp_fest=None):
     """Eine Serie wie im Tool: dekodieren → nach Belichtung sortieren → gemeinsamer WB + Matrix →
     ausrichten (Kette benachbarter Belichtungen, Lucas-Kanade) → verschieben → Belichtung messen → Mondrand.
-    init_shift: Versätze aus dem JSON (Ausgabepixel) als Startwerte; init_moon: Mond aus dem JSON."""
+    init_shift: Versätze aus dem JSON (Ausgabepixel) als Startwerte; init_moon: Mond aus dem JSON.
+    disp_fest: ('fest', disp der bearbeiteten Serie oder None) bei farbvEinheitlich (Skript 1.14): nicht messen, übernehmen."""
     disp = None
     raw_in = all(RAWX.search(f) for f in files)
-    if raw_in and korr is not None and farbversatz != 'aus':
+    if raw_in and korr is not None and farbversatz != 'aus' and disp_fest is not None:
+        disp = dict(disp_fest[1], uebernommen=True) if disp_fest[1] else None
+        log(f'{label}: Farbversatz der bearbeiteten Serie übernommen' + ('' if disp else ' (dort nicht gemessen: keine Korrektur)'))
+    elif raw_in and korr is not None and farbversatz != 'aus':
         disp = probe_dispersion(K, files, korr, p, F, half, demosaic, threads, ellipse, label)
         if disp is not None:
             big = max(math.hypot(*disp['R']), math.hypot(*disp['B']))
@@ -1004,7 +1008,7 @@ REG_D0, REG_D1 = 1.25, 2.5  # nur innere Korona, beide Monde bis 1,25 R ausgeble
 
 
 # Plausibilität einer weiteren Serie (nur Hinweis, nichts wird abgewählt; Tool: plausiSerie/PLAUSI).
-# Bildfelddrehung über die ganze Totalität ≈ 0,04° (2,87°/h); die Korona ist in 57 s konstant, ein Helligkeitsfaktor
+# Bildfelddrehung Δt · 2,87°/h, über die 57 s der Totalität also ≈ 0,045°; die Korona ist in 57 s konstant, ein Helligkeitsfaktor
 # außerhalb 0,75…1,33 kommt von Durchsicht oder Streulicht (18-Serien-Lauf 13.12.: Serie 18 −0,29°, ×0,51, 60 % verworfen).
 PLAUSI = {'dreh': 0.1, 'k0': 0.75, 'k1': 1.33, 'kappa': 0.2}
 # Abweichung zur Tool-Vorschau, ab der das Protokoll „Vorschau weicht ab“ meldet (Drehung in Grad, Versatz in Arbeitspixeln)
@@ -1310,18 +1314,47 @@ def box_mean_valid(a, r):
         return np.where(den > 1e-9, num / den, np.nan).astype(np.float32)
 
 
+def kappa_yd(ref_B, done, y0, y1, k):
+    """Entscheidungs-Luminanz im Arbeitspixel-Maßstab (kappaArbeitspixel): Y je Quelle (0 = bearbeitete Serie) mit
+    einem k×k-Kasten nur über abgedeckte Pixel gemittelt, Zeilen y0…y1 (mit Rand k//2 gelesen). NaN ohne Abdeckung."""
+    from scipy import ndimage
+    H = ref_B.shape[0]
+    h = k // 2
+    a, b = max(0, y0 - h), min(H, y1 + h)
+    lw = np.array([0.2126, 0.7152, 0.0722], np.float32)
+    out = np.empty((len(done) + 1, y1 - y0, ref_B.shape[1]), np.float32)
+    for i, src in enumerate([None] + done):
+        Y = ((np.asarray(ref_B[a:b]) if src is None else np.asarray(src['rgb'][a:b])) @ lw).astype(np.float64)
+        m = np.ones(Y.shape) if src is None else (np.asarray(src['cov'][a:b]) > 0).astype(np.float64)
+        num = ndimage.uniform_filter(Y * m, k, mode='nearest')
+        den = ndimage.uniform_filter(m, k, mode='nearest')
+        with np.errstate(invalid='ignore', divide='ignore'):
+            out[i] = np.where(den > 0.5 / (k * k), num / den, np.nan)[y0 - a:y1 - a]   # NaN: Kern entscheidet je Pixel
+    return out
+
+
 def kappa_combine(K, hdr, ref_B, done, moon, p, mcx, mcy, mcr, bh, kap, F):
-    """Serien in Zone B per Kappa-Sigma mitteln (blockweise, Serien bleiben im Memmap-Cache). Gibt Protokolldaten zurück."""
+    """Serien in Zone B per Kappa-Sigma mitteln (blockweise, Serien bleiben im Memmap-Cache). Gibt Protokolldaten zurück.
+    kappaArbeitspixel (Skript 1.15, Standard aus): Entscheidung und σ (MAD) auf k×k-Kastenmitteln von Y, k = 2·round(F/2)+1
+    ≈ ein Arbeitspixel des Tools. Blockweise aus den Memmaps (Rand k//2), nie für alle Serien in voller Größe.
+    Einschränkung: Ein einzelner Ausreißerpixel wird im Kasten auf ≈ 1/k² verdünnt und nicht mehr verworfen; das fängt
+    der Hot-Pixel-Filter je Bild (kosmische Treffer sind bei ≤ 1/4 s selten). Je Ausgabepixel streut das Rauschen ≈ F-mal stärker als in der Vorschau, flächiges
+    Streulicht nicht; ohne Kasten verwirft der Export darum weniger davon als die Vorschau zeigt (Simulation an
+    9380/87/9401/15/78: Serie 18 37 % je Pixel, 74 % mit Kasten, Tool 73 %; Streulicht-Rest p95 2,4 → 0,9 %)."""
     H, W, _ = hdr.shape
     t0 = time.time()
     cx, cy, R, c, sn, iq = moon_args(moon)
     offs = kappa_offsets(ref_B, done, moon, max(2, int(round(F))))
+    use_yd = bool(p.get('kappaArbeitspixel', False))
+    kk = 2 * int(round(F / 2)) + 1
+    yd0 = np.zeros((1, 1, 1), np.float32)
     sraw = np.full((H, W), np.nan, np.float32)
     for y0 in range(0, H, bh):
         y1 = min(H, y0 + bh)
         ser = np.stack([d['rgb'][y0:y1] for d in done])
         cov = np.stack([d['cov'][y0:y1] for d in done])
-        K.kappa_mad_block(sraw[y0:y1], ref_B[y0:y1], ser, cov, mcx, mcy, mcr, y0, p['d0'], p['d1'], cx, cy, R, c, sn, iq, offs, K.KAPPA_CN)
+        yd = kappa_yd(ref_B, done, y0, y1, kk) if use_yd else yd0
+        K.kappa_mad_block(sraw[y0:y1], ref_B[y0:y1], ser, cov, mcx, mcy, mcr, y0, p['d0'], p['d1'], cx, cy, R, c, sn, iq, offs, K.KAPPA_CN, yd, use_yd)
     rbox = max(1, int(round(KAPPA_BOX * F)))
     sig = box_mean_valid(sraw, rbox)
     del sraw
@@ -1334,7 +1367,8 @@ def kappa_combine(K, hdr, ref_B, done, moon, p, mcx, mcy, mcr, bh, kap, F):
         cov = np.stack([d['cov'][y0:y1] for d in done])
         rj = np.zeros((y1 - y0, ns), np.int64)
         tt = np.zeros((y1 - y0, ns), np.int64)
-        K.kappa_block(hdr[y0:y1], ref_B[y0:y1], ser, cov, mcx, mcy, mcr, y0, p['d0'], p['d1'], cx, cy, R, c, sn, iq, offs, sig[y0:y1], kap, rj, tt)
+        yd = kappa_yd(ref_B, done, y0, y1, kk) if use_yd else yd0
+        K.kappa_block(hdr[y0:y1], ref_B[y0:y1], ser, cov, mcx, mcy, mcr, y0, p['d0'], p['d1'], cx, cy, R, c, sn, iq, offs, sig[y0:y1], kap, rj, tt, yd, use_yd)
         rej += rj.sum(0)
         tot += tt.sum(0)
     names = ['bearbeitete Serie'] + [d['name'] for d in done]
@@ -1342,8 +1376,11 @@ def kappa_combine(K, hdr, ref_B, done, moon, p, mcx, mcy, mcr, bh, kap, F):
     for i in range(ns):
         hinweis = '  ← auffällig viele' if frac[i] > 0.05 else ''
         log(f'  {names[i]}: Versatz {offs[i]:+.6f}, verworfen {100 * frac[i]:.2f} %{hinweis}')
-    log(f'  Kappa-Sigma κ = {kap:g}, σ-Kasten ±{rbox} px: {time.time() - t0:.1f} s')
-    return {'kappa': kap, 'kastenRadiusPx': rbox, 'serien': [{'name': names[i], 'versatzY': float(offs[i]), 'verworfenAnteil': frac[i]} for i in range(ns)]}
+    log(f'  Kappa-Sigma κ = {kap:g}, σ-Kasten ±{rbox} px' + (f', Entscheidung auf {kk}×{kk}-Kastenmitteln (Arbeitspixel)' if use_yd else '')
+        + f': {time.time() - t0:.1f} s')
+    zb = np.isfinite(sig)
+    return {'kappa': kap, 'kastenRadiusPx': rbox, 'entscheidungKasten': kk if use_yd else 1, 'faktorF': F,
+            'sigmaMedian': float(np.median(sig[zb])) if zb.any() else None, 'serien': [{'name': names[i], 'versatzY': float(offs[i]), 'verworfenAnteil': frac[i]} for i in range(ns)]}
 
 
 # ====================================================================== Hauptprogramm
@@ -1480,6 +1517,11 @@ def main():
 
     # ---------------- weitere Serien
     done = []
+    # Farbversatz einheitlich (Schalter farbvEinheitlich, Standard aus): weitere Serien übernehmen die Messung der
+    # bearbeiteten Serie. Die Dispersion ändert sich in den 57 s um ≈ 2 % (≈ 0,04 px), die Einzelmessung streut 0,12–0,3 px;
+    # weitere Serien wirken nur in Zone B. Spart die Probe-Dekodierung in voller Auflösung (≈ 6 s je Serie bei halb).
+    farbv_einheitlich = bool(p.get('farbvEinheitlich', False))
+    s0_disp = s0['farbversatz']
     if others:
         os.makedirs(cache, exist_ok=True)
         sig = max(1.0, F)
@@ -1492,7 +1534,8 @@ def main():
                 im = {'cx': to_full(jm2['cx']), 'cy': to_full(jm2['cy']), 'r': jm2['r'] * F, 'q': jm2.get('q', 1), 'phi': jm2.get('phi', 0)} if jm2 else None
                 marke(f'{name}: lesen, ausrichten, fusionieren', bilder=len(files), mpx=round(H * W * len(files) / 1e6, 2))
                 si = process_series(K, files, p, color, F, half, a.demosaik, a.threads, tpl=tpl, init_moon=im, ellipse=ellipse, label=name,
-                                    flat=flat, korr=korr, farbversatz=a.farbversatz)
+                                    flat=flat, korr=korr, farbversatz=a.farbversatz,
+                                    disp_fest=('fest', s0_disp) if farbv_einheitlich else None)
                 hd, _, emax = merge_series(K, si, p, False)
                 hd *= emax / ref_E
                 del si['al']

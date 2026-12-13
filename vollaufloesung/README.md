@@ -148,6 +148,12 @@ Grenzen der Korrektur:
 Am Rand steht auch die rote Chromosphäre. Sie ist echt und liegt nur auf einer Seite, der robuste Kreisfit
 gewichtet sie deshalb herunter.
 
+
+**Für alle Serien gleich** (Schalter `parameter.farbvEinheitlich`, Tool „für alle Serien gleich“, Standard aus): Nur die
+bearbeitete Serie wird gemessen, die weiteren Serien übernehmen ihren Wert (Protokoll `uebernommen: true`). Die
+Dispersion ändert sich in den 57 s der Totalität nur um ≈ 2 % (Höhe −0,14° bei z ≈ 84°: ≈ 0,09″ ≈ 0,04 px), eine
+Einzelmessung je Serie streut 0,12–0,3 px; bei weiteren Serien wirkt der Farbversatz nur in der Korona (Zone B).
+Das Skript spart die Probe-Dekodierung in voller Auflösung, gemessen ≈ 6 s je Serie (halb; 5 Serien 196 → 115 s).
 ## Korona-Filter (ab 1.3)
 
 Wahlweise ein Strukturfilter auf der linearen Fusion, vor der Entwicklung (`korona_filter.py`, im Tool dieselbe
@@ -245,6 +251,17 @@ mehr Serien (18 statt 2: Rauschen ×0,33) und eine Schwarzschwelle `lo` von 0,1 
 Das Protokoll (`kappa`) nennt je Serie Versatz und Anteil verworfener Werte; über 5 % wird markiert.
 Im Tool rechnet Kappa-Sigma auf der CPU (die GPU-Fusion übernimmt nur Mittelwert/Median bis 8 Serien).
 
+**Entscheidung im Arbeitspixel-Maßstab** (Skript 1.15, Schalter `parameter.kappaArbeitspixel`, Tool „Kappa im Export
+wie Vorschau“, Standard aus): Je Ausgabepixel rauscht jeder Serienwert ≈ F-mal stärker als in der Vorschau
+(Flächenmittel auf Arbeitsauflösung), flächiges Streulicht aber nicht. Darum verwirft der Export ohne Schalter weniger
+Streulicht als die Vorschau zeigt. Mit Schalter entscheidet das Skript auf k×k-Kastenmitteln von Y
+(k = 2·round(F/2)+1: halb 3, voll 5, Mittel nur über abgedeckte Pixel, float64), σ = c(n)·MAD derselben Kastenwerte;
+verworfen und gemittelt werden weiter die ungeglätteten RGB-Tripel je Pixel. Blockweise aus dem Memmap-Cache.
+Simulation an CR3 (Serie 4 + 5, 7, 9, 18, halb): Serie 18 je Pixel 37 % verworfen, mit Kasten 74 %, Tool 73 %;
+Streulicht-Rest (p95, gegen das Mittel ohne Serie 18) 2,4 → 0,9 % bei 1,5–2,5 R, Rauschen gleich.
+Einschränkung: Ein einzelner Ausreißerpixel wird im Kasten auf ≈ 1/k² verdünnt und nicht mehr verworfen; das fängt
+der Hot-Pixel-Filter je Bild (kosmische Treffer sind bei ≤ 1/4 s selten).
+
 ## Flat-Korrektur
 
 Ein Flat ist nicht nötig, wenn das Objektivprofil passt (siehe oben). Ohne Flat und ohne Profil bliebe die
@@ -285,7 +302,7 @@ Pixel dadurch von 27 841 auf 36 868.
 | rawpy-Pipeline linear, Weißpunkt | `python tests/rawpy_linear_check.py IMG_9380.CR3` | 90D: Abweichung ≤ 1 Digit (voll), ≤ 1,5 Digit (halb), Achsenabschnitt ≤ 1 Digit; alle 17544 gesättigten Rohpixel als Clip markiert |
 | Lichter-Knie | `python tests/knie_test.py [Ordner von tests/tool_knie.js]` | Formel f(k)=k, f'(k)=1, f(W)=1, monoton (20 Paare k, W); Knie aus = kerne.tone aus main pixelgleich; an: unter k unverändert, Farbton ≤ 2·10⁻³ ln, Struktur über Y = 1 und Y = 8 (Rangkorrelation ≥ 0,98); Tool = Skript an/aus ≤ 1 Stufe von 65535 |
 | Protuberanzen-Struktur | `python tests/struktur_test.py [Ordner von tests/tool_struktur.js]` | JSON ohne Schlüssel = aus, Grenzen; ohne Karte = kerne.tone aus main pixelgleich; synthetisch: Maske nur an der Rotfläche, nicht im Mond, nicht über 1,5 R, außerhalb bitgleich, Kern mehr Umfang, Farbton ≤ 0,02 ln; Tool = Skript: Karte ≤ 10⁻³, Ausgabe ≤ 2 Stufen |
-| Kappa-Sigma | `python tests/kappa_test.py` | Mittelwert unverändert; Kappa-Sigma = Mittelwert bei 2 Serien und bei κ 100; 18 Serien: Rauschen ×1,007 (Median ×1,20); Ausreißer 30 σ entfernt; Himmelsversatz 3 σ einer Serie: 0,3 % verworfen |
+| Kappa-Sigma | `python tests/kappa_test.py` | Mittelwert unverändert; Kappa-Sigma = Mittelwert bei 2 Serien und bei κ 100; 18 Serien: Rauschen ×1,007 (Median ×1,20); Ausreißer 30 σ entfernt; Himmelsversatz 3 σ einer Serie: 0,3 % verworfen; kappaArbeitspixel aus bitgleich, flächiges Streulicht 1,2 σ: je Pixel 2 %, Kasten 40 % (von 50 %) verworfen |
 | Synthetische Regression | `python tests/regression_synthetik.py [Arbeitsordner]` | 3 Serien, Drehung 0/0,6/1,2°, Streulicht in Serie 3; Versätze ≤ 0,18 px, Mond ≤ 0,04 px, Belichtung ≤ 0,7 %, Registrierung ≤ 0,21 px, Serie 3 ausgelassen |
 | Korona-Filter | `python tests/korona_vergleich.py [Ordner von tests/tool_korona.js]` | NRGF macht ein radiales Profil flach (Ringmittel ±0,001), FNRGF entfernt cos 2θ (0,50 → 0,005), Hochpass gleicht Strahlkontraste an (8,8 → 3,2); Tool = Skript bei gleicher Eingabe: \|ln(Tool/Skript)\| ≤ 2·10⁻⁶; mit Himmel vor dem Filter (FNRGF) Himmel, σ, ε ≤ 10⁻³ relativ, Ergebnis 99 % ≤ 10⁻⁶ |
 | Objektiv und Farbversatz | `python tests/objektiv_test.py` | Vignettierung und Farbquerfehler gleich lensfun; LCP-Leser (auch Hochformat); synthetisches Bayer-Mosaik mit bekanntem Versatz: gemessen ≤ 0,08 px daneben, nach Korrektur ≤ 0,16 px Rest |
