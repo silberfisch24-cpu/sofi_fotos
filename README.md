@@ -134,6 +134,8 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
 - Tempo RAW halb, Schritt A (v2.34, Ergebnis bitgleich): Mondsuche löscht/durchsucht nur das Rechteck der Flutfüllung,
   Farbversatz-Abtastung ohne Allokation je Pixel. Test `node tests/tool_tempo.js RAWORDNER` (eine CR3-Serie; vergleicht die
   alten Fassungen v2.33 mit den neuen bitweise und misst die Zeiten). Plan: `plaene/beschleunigung_raw_halb.md` (Projektordner).
+- Tempo Schritt B (v2.35, bitgleich): Hot-Pixel, Verkleinern, Vignettierung und die Farbversatz-Abtastung laufen im
+  Worker-Pool parallel (Pool = Threads − 2, höchstens 12). tool_tempo.js prüft Pool gegen Hauptthread bitweise.
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 

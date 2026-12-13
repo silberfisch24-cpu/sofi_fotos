@@ -1478,7 +1478,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.34';
+const VERSION='2.35';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -1955,14 +1955,18 @@ function measureDispersion(L){
    Die Photosite-Lage (Blockmitte) wird korrigiert, sobald einer der beiden an ist.
    Nach der ersten Mondsuche einer Serie: Farbversatz messen, Rot/Blau aller Bilder einmal neu abtasten, Farbe neu anwenden.
    true, wenn sich die Bilder geändert haben (dann neu ausrichten und den Mond neu suchen). */
-function lensChroma(fest){
+async function lensChroma(fest){
   const L=S.lens,fr=S.frames.filter(f=>f.raw&&!f.chromaDone);
   if(!L||!fr.length||!(S.p.objKorr||S.p.dispMessen))return false;   /* beide aus: Rot/Blau bleiben wie von LibRaw (bis v2.9) */
   let disp=null;
   /* fest (Schalter farbvEinheitlich, weitere Serien): Wert der bearbeiteten Serie übernehmen statt messen */
   if(fest!==undefined)disp=S.p.dispMessen?fest:null;
   else if(S.p.dispMessen&&S.moon.ok&&S.moon.src==='Randkante')disp=measureDispersion(L);
-  for(const f of fr){chromaWarp(f.cam,L,disp,S.p.objKorr);f.chromaDone=true}
+  /* Rot/Blau aller Bilder im Worker-Pool parallel neu abtasten (v2.34), ohne Pool wie bisher hier */
+  if(poolInit()){const W=S.W,H=S.H,tca=S.p.objKorr;
+    const rs=await Promise.all(fr.map((f,i)=>poolRun({op:'chroma',id:i,W,H,L,disp,tca,cam:f.cam},[f.cam.buffer])));
+    fr.forEach((f,i)=>{f.cam=rs[i].cam;f.chromaDone=true})}
+  else for(const f of fr){chromaWarp(f.cam,L,disp,S.p.objKorr);f.chromaDone=true}
   S.farbv=disp;
   applyColor(S.frames,S.color);
   return true;
@@ -2152,7 +2156,7 @@ const RAWX=/\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$/i;
 function hue(i,n){return `hsl(${Math.round(i/Math.max(1,n)*300)} 70% 55%)`}
 
 async function decodeFiles(files,call,first){
-  const out=[];
+  const out=[],preps=[],pool=poolInit();
   const rawIdx=files.map((f,i)=>RAWX.test(f.name)?i:-1).filter(i=>i>=0),pre=new Map();
   if(rawIdx.length>1){
     const t0=performance.now();
@@ -2174,13 +2178,18 @@ async function decodeFiles(files,call,first){
       throw new Error(`${f.name} hat eine andere Bildgröße (${src.w}×${src.h}) als das erste Bild.`);
     }
     if(n===0){S.farbv=null;if(src.raw&&!S.lens)S.lens=await lensSetup(src,f)}
-    if(src.raw)S.hotN=(n===0?0:S.hotN||0)+hotPixels(src);
-    const rs=resampleTo(src,S.W,S.H);
-    if(src.raw&&S.lens&&S.p.objKorr)lensVignette(rs.cam,S.lens);
+    if(src.raw&&n===0)S.hotN=0;
+    /* Hot-Pixel, Verkleinern, Vignettierung: im Worker-Pool parallel (v2.34), sonst wie bisher hier */
+    const L=src.raw&&S.lens&&S.p.objKorr?S.lens:null,W=S.W,H=S.H;
+    const prep=pool?poolRun({op:'prep',id:n,W,H,hot:!!src.raw,L,src:{w:src.w,h:src.h,ch:src.ch,clipAt:src.clipAt,data:src.data}},[src.data.buffer])
+      :(()=>{const hot=src.raw?hotPixels(src):0,rs=resampleTo(src,W,H);if(L)lensVignette(rs.cam,L);return {hot,...rs}})();
     let t=src.meta.t;if(!(t>0))t=tFromName(f.name);
-    out.push({id:n,name:f.name,file:f,cam:rs.cam,clip:rs.clip,mx:rs.mx,color:src.color||null,t:t>0?t:1,tKnown:t>0,evc:0,em:0,iso:src.meta.iso||0,ap:src.meta.ap||0,ts:src.meta.ts||0,zoneA:false,zoneB:true,dx:0,dy:0,al:null,dirty:true,raw:!!src.raw,chromaDone:false});
+    out.push({id:n,name:f.name,file:f,cam:null,clip:null,mx:null,color:src.color||null,t:t>0?t:1,tKnown:t>0,evc:0,em:0,iso:src.meta.iso||0,ap:src.meta.ap||0,ts:src.meta.ts||0,zoneA:false,zoneB:true,dx:0,dy:0,al:null,dirty:true,raw:!!src.raw,chromaDone:false});
+    preps.push(prep);
     await tick();
   }
+  const res=await Promise.all(preps);
+  res.forEach((r,n)=>{const o=out[n];o.cam=r.cam;o.clip=r.clip;o.mx=r.mx;if(o.raw)S.hotN=(S.hotN||0)+r.hot});
   return out;
 }
 async function withMaybeLib(files,fn){return files.filter(f=>RAWX.test(f.name)).length===1?withLib(fn):fn(null)}
@@ -3212,7 +3221,7 @@ async function computeSeries(){
       if(!fitMoon()){s.res=null;notes.push(`${s.name}: Mond nicht gefunden`);return}
       /* Farbversatz einheitlich (v2.29, Standard aus): die atmosphärische Dispersion ändert sich in den 57 s der Totalität
          um ≈ 2 % (≈ 0,04 px), weit unter dem Messrauschen je Serie (0,12–0,3 px); sie wirkt bei weiteren Serien nur in Zone B */
-      if(lensChroma(S.p.farbvEinheitlich?save.farbv:undefined)){await ensureAlignedAsync();calibrateExposures();if(!fitMoon()){s.res=null;notes.push(`${s.name}: Mond nicht gefunden`);return}}
+      if(await lensChroma(S.p.farbvEinheitlich?save.farbv:undefined)){await ensureAlignedAsync();calibrateExposures();if(!fitMoon()){s.res=null;notes.push(`${s.name}: Mond nicht gefunden`);return}}
       s.farbv=S.farbv;
       const mm={...S.moon};
       status(`${s.name}: fusionieren …`,true);perfMark(`${s.name}: fusionieren`,{mpx:+(S.W*S.H*S.frames.length/1e6).toFixed(2),gpu:gpuUse()});await tick();
@@ -3480,7 +3489,7 @@ async function pipeline(){
   calibrateExposures();
   status('Mond suchen …',true);await tick();
   fitMoon();
-  if(lensChroma()){
+  if(await lensChroma()){
     status('Farbversatz korrigiert, neu ausrichten …',true);await tick();
     await ensureAlignedAsync();calibrateExposures();fitMoon();
   }
@@ -3530,12 +3539,26 @@ function warpFrame(rgb,clip,mx,W,H,dx,dy,out,ST){
   }
 }
 const POOL={ws:[],n:0,busy:[],q:[],url:null};
-function poolSize(){return Math.max(1,Math.min(8,(navigator.hardwareConcurrency||4)-1))}
+/* Pool-Größe (v2.34): Threads − 2, höchstens 12 (QA); bis v2.33 höchstens 8. Dazu kommen beim Dekodieren bis zu 6 LibRaw-Worker. */
+function poolSize(){return Math.max(1,Math.min(12,(navigator.hardwareConcurrency||4)-2))}
+/* Die Worker bekommen den Quelltext derselben Funktionen wie der Hauptthread (fn.toString()); dieselbe JS-Engine rechnet
+   dort Ausdruck für Ausdruck gleich, das Ergebnis ist bitgleich (Test tests/tool_tempo.js). Aufträge:
+   warp (ensureAligned), prep (hotPixels → resampleTo → lensVignette direkt nach dem Dekodieren), chroma (chromaWarp).
+   lensVignette und chromaWarp lesen S.W/S.H: im Worker ein kleines S je Auftrag. */
 function poolInit(){
   if(POOL.ws.length)return true;
   try{
-    const src=`const warpFrame=${warpFrame.toString()};
-onmessage=e=>{const d=e.data;const out=new Float32Array(d.W*d.H*d.ST);warpFrame(d.rgb,d.clip,d.mx,d.W,d.H,d.dx,d.dy,out,d.ST);postMessage({id:d.id,out},[out.buffer])};`;
+    const src=`const S={W:0,H:0};const ST=${ST};const HOT=${JSON.stringify(HOT)};const clamp=${clamp.toString()};const tcaScale=${tcaScale.toString()};
+${warpFrame.toString()}
+${hotPixels.toString()}
+${resampleTo.toString()}
+${lensVignette.toString()}
+${chromaWarp.toString()}
+onmessage=e=>{const d=e.data;
+  if(d.op==='prep'){S.W=d.W;S.H=d.H;const hot=d.hot?hotPixels(d.src):0;const rs=resampleTo(d.src,d.W,d.H);if(d.L)lensVignette(rs.cam,d.L);
+    postMessage({id:d.id,hot,cam:rs.cam,clip:rs.clip,mx:rs.mx},[rs.cam.buffer,rs.clip.buffer,rs.mx.buffer]);return}
+  if(d.op==='chroma'){S.W=d.W;S.H=d.H;chromaWarp(d.cam,d.L,d.disp,d.tca);postMessage({id:d.id,cam:d.cam},[d.cam.buffer]);return}
+  const out=new Float32Array(d.W*d.H*d.ST);warpFrame(d.rgb,d.clip,d.mx,d.W,d.H,d.dx,d.dy,out,d.ST);postMessage({id:d.id,out},[out.buffer])};`;
     POOL.url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
     for(let i=0;i<poolSize();i++){const w=new Worker(POOL.url);POOL.ws.push(w);POOL.busy.push(false)}
     return true;
