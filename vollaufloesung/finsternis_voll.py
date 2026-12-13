@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.12'
+VERSION = '1.13'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)

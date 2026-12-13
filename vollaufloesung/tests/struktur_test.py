@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Protuberanzen-Struktur (Skript 1.12 / Tool 2.27).
+"""Protuberanzen-Struktur (Skript 1.13 / Tool 2.28).
 
 1. Parameter: JSON ohne „struktur“ = aus; Stärke ≤ 2 und Luft 0 … 0,6 begrenzt.
 2. kerne.tone ohne Karte = kerne.tone aus git main (pixelgleich), und mit einer Karte aus Nullen ebenfalls gleich.

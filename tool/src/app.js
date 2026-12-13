@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.27';
+const VERSION='2.28';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -1462,12 +1462,13 @@ function kneeCurve(m,k,W){
   const c=(1-k)*(W-k)/(W-1),f=k+(m-k)/(1+(m-k)/c);
   return f<1?f:1;
 }
-/* Protuberanzen-Struktur (v2.27, gleiche Rechnung wie vollaufloesung/prot_struktur.py, dort ausführlich begründet):
+/* Protuberanzen-Struktur (v2.28, gleiche Rechnung wie vollaufloesung/prot_struktur.py, dort ausführlich begründet):
    S = ln m_lin − G_σ(ln m_lin) (hellster Kanal nach Himmel, vor Verstärkung), Maske P = R/G > 3,25 (ungefiltert, ≙
    smoothstep(2,5; 4) > 0,5) und R < Mondabstand < 1,5 R, um den Rand e verkleinert (Kreuz-Erosion), mit f weich
    ausgeblendet; Faktor exp(m·(a·S − h)) für alle Kanäle nach dem Knie, über 1 durch max geteilt. Längen in R (ungerundet,
-   bezogen auf R = 431,9 px voll). Gerechnet im Kasten Mond ± 1,6 R. Zwischenspeicher: m und S hängen nur von den
-   linearen Daten, dem Himmel und dem Mond ab; Stärke und Luft skalieren nur (QA B5). */
+   bezogen auf R = 431,9 px voll). Gerechnet im Kasten Mond ± 1,6 R. Zwischenspeicher: S hängt von den Daten der
+   Tonkurve (S.hdr, also nach dem Korona-Filter) und dem Himmel ab, m von der ungefilterten Fusion (S.hdrLin) und dem Mond;
+   nicht von EV, Kompression, Gamma, Sättigung. Stärke und Luft skalieren nur (QA B5). */
 const STR={SIG:3/431.9,RG:2/431.9,RAND:6/431.9,FEDER:6/431.9,RGS:3.25,RMAX:1.5,KASTEN:1.6,BODEN:1e-9};
 function erodeX(p,w,h,n){/* n Schritte Kreuz-Erosion, außerhalb 0 (wie scipy binary_erosion iterations=n) */
   for(let k=0;k<n;k++){const q=new Uint8Array(w*h);
@@ -1493,7 +1494,7 @@ function strukturKarte(hd){
   const fe=kfGauss(Pf,bw,bh,STR.FEDER*R),su=kfGauss(Pf,bw,bh,STR.RAND*R),m=new Float32Array(n);let nm=0;
   for(let j=0;j<n;j++){const v=(Pe[j]||su[j]>0.01)&&D[j]>R?clamp(fe[j],0,1):0;m[j]=v;if(v>0)nm++}
   S.strCache={rgb:hd.rgb,lin:S.hdrLin.rgb,key,x0,y0,bw,bh,m,S:Sm,n:nm,ms:Math.round(performance.now()-t0),grob:STR.SIG*R<1};
-  if(S.strCache.grob)status('Protuberanzen-Struktur: σ = '+(STR.SIG*R).toFixed(2)+' Arbeitspixel, erst ab RAW halbe Größe aussagekräftig.');
+  if(S.strCache.grob&&S.strGrobSc!==sc){S.strGrobSc=sc;status('Protuberanzen-Struktur: σ = '+(STR.SIG*R).toFixed(2)+' Arbeitspixel, erst ab RAW halbe Größe aussagekräftig.')}/* einmal je Auflösung */
   return S.strCache;
 }
 /* ln-Faktor m·(a·S − h) für die aktuelle Stärke/Luft (außerhalb der Maske 0) */

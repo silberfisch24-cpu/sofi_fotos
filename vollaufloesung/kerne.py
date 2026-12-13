@@ -555,7 +555,7 @@ def tone(rgb, G, bp, ks, gam, sat, gl, ibw, scx, scy, cx, cy, R, feather, black,
     # knie (Skript 1.11 / Tool 2.25, Standard aus): Tonkurve über Y = 1 hinaus fortsetzen (sonst flach weiß) und danach
     # alle drei Kanäle mit demselben Faktor knie_kurve(m)/m stauchen, m = max(R, G, B) -> Farbton und Sättigung bleiben,
     # unter knie_k unverändert. Aus: Rechenweg wie bis 1.10 (pixelgleich).
-    # lf (Skript 1.12 / Tool 2.27, Protuberanzen-Struktur, prot_struktur.py): ln-Faktor im Kasten ab (lx0, ly0), nach dem
+    # lf (Skript 1.13 / Tool 2.28, Protuberanzen-Struktur, prot_struktur.py): ln-Faktor im Kasten ab (lx0, ly0), nach dem
     # Knie auf alle Kanäle; über 1 farbtonerhaltend durch max geteilt. Nur wo lf != 0, sonst unverändert (pixelgleich).
     H, W, _ = rgb.shape
     NL = 4096; ymax = 8.0

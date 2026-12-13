@@ -1,4 +1,4 @@
-// Protuberanzen-Struktur (Tool v2.27). Aufruf wie tool_regression.js:
+// Protuberanzen-Struktur (Tool v2.28). Aufruf wie tool_regression.js:
 //   python scripts/serve.py --kein-browser &   dann   NODE_PATH=$(npm root -g) node tests/tool_struktur.js [URL] [Ausgabeordner]
 // Prüft im Tool: (1) neue Sitzung: Struktur an, Export-JSON enthält struktur/strukturA/strukturLuft; (2) Maske nur
 // außerhalb des Mondes und unter 1,5 R, außerhalb der Maske Bild bitgleich zu „nur Knie“; (3) in der Protuberanz mehr

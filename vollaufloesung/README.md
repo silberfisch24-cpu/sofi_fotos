@@ -190,7 +190,7 @@ der Protuberanzen nur einen schmalen Saum am Mondrand (1,00–1,06 R), wo heute 
 Die Protuberanz liegt danach in den obersten Stufen (0,999…1): rot statt pink, aber noch ohne sichtbare Innenstruktur.
 Im PNG (8 Bit) liegen 0,9…1 auf ≈ 25 Stufen (Bänder möglich); zur Weiterbearbeitung TIFF 16. Protokoll: `knie`.
 
-Protuberanzen-Struktur (ab 1.12 / Tool 2.27, im Tool „Prot.-Struktur“ mit „Prot.-Struktur“ (Stärke a) und „Prot.-Luft“
+Protuberanzen-Struktur (ab 1.13 / Tool 2.28, im Tool „Prot.-Struktur“ mit „Prot.-Struktur“ (Stärke a) und „Prot.-Luft“
 (h), JSON `struktur`, `strukturA`, `strukturLuft`; `prot_struktur.py`). **Standard in neuen Tool-Sitzungen: an; ältere
 JSON ohne den Schlüssel: aus.** Wirkt nur zusammen mit dem Lichter-Knie (ohne Knie übersprungen). Das Knie legt die Protuberanz glatt und farbtonrichtig knapp unter Weiß; ihre
 Innenstruktur (in den Rohdaten ≈ 3 EV) holt diese Ebene als reine Helligkeit zurück: S = ln m − G_σ(ln m) auf dem hellsten
