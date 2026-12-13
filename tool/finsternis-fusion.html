@@ -1478,7 +1478,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.36';
+const VERSION='2.37';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -2543,7 +2543,7 @@ function ensureAligned(){
   const W=S.W,H=S.H,P=W*H;
   for(const f of S.frames){
     if(!f.dirty&&f.al)continue;
-    if(!f.al||f.al.length!==P*ST)f.al=new Float32Array(P*ST);
+    if(!f.al||f.al.length!==P*ST)f.al=shF32(P*ST);
     warpFrame(f.rgb,f.clip,f.mx,W,H,f.dx,f.dy,f.al,ST);
     f.dirty=false;
   }
@@ -2763,18 +2763,33 @@ function fitMoon(seed){
 }
 
 /* ---------- Fusion ---------- */
-function mergeFrames(scale,combine){
-  ensureAligned();
+/* Fusion. Die Rechnung je Pixel steht in mergeBand (reine Funktion eines Kontexts c, ohne S), damit sie zeilenweise im
+   Worker-Pool laufen kann (v2.37). mergeFrames rechnet alle Zeilen im Hauptthread (Tests, Rückfall), mergeFramesAsync
+   verteilt Zeilenbänder auf den Pool, wenn alle Eingaben in SharedArrayBuffer liegen. Jedes Pixel hängt nur von seinen
+   eigenen Eingaben ab, die Ergebnisse sind daher bitgleich. */
+function mergeCtx(scale,combine,shared){
   const W=S.W,H=S.H,w=Math.ceil(W/scale),h=Math.ceil(H/scale);
   const fr=S.frames,n=fr.length;if(!n)return null;
-  const AL=fr.map(f=>f.al),ex=exps();
+  const ex=exps();
   let idxA=[],idxB=[];fr.forEach((f,i)=>{if(f.zoneA)idxA.push(i);if(f.zoneB)idxB.push(i)});
   if(!idxA.length)idxA=idxB.slice();if(!idxB.length)idxB=idxA.slice();
   if(!idxA.length){idxA=idxB=fr.map((_,i)=>i)}
-  const {cx,cy,r:R}=S.moon,{lo,hi,k,d0,d1}=S.p;
-  const emax=Math.max(...ex),wk=ex.map(e=>Math.pow(e/emax,k)),invE=ex.map(e=>emax/e);
-  const out=new Float32Array(w*h*3),dom=new Uint8Array(w*h);
-  const lo3=lo*3,hh=hi-0.15;
+  const {lo,hi,k,d0,d1}=S.p,emax=Math.max(...ex);
+  const comb=combine&&S.useSeries?S.series.filter(s=>s.use&&s.res):[];
+  const kap=S.combMode==='kappa'&&comb.length>0,F=shared?shF32:n=>new Float32Array(n),U=shared?shU8:n=>new Uint8Array(n);
+  return {W,w,h,scale,AL:fr.map(f=>f.al),ex,wk:ex.map(e=>Math.pow(e/emax,k)),invE:ex.map(e=>emax/e),emax,idxA,idxB,
+    same:idxA.length===idxB.length&&idxA.every((v,i)=>v===idxB[i]),lo,lo3:lo*3,hi,hh:hi-0.15,d0,d1,
+    moon:{cx:S.moon.cx,cy:S.moon.cy,r:S.moon.r,q:S.moon.q,phi:S.moon.phi},comb:comb.map(s=>({rgb:s.res.rgb,cov:s.res.cov,mc:s.res.mc})),
+    med:S.combMode==='median',kap,out:F(w*h*3),dom:U(w*h),rBk:kap?F(w*h*3):null,bcA:kap?F(w*h):null};
+}
+/* Abstand in der Ellipsen-Metrik (wie moonMetric), aus einem Mond-Objekt statt aus S.moon */
+function metricOf(M,sc){
+  const q=M.q||1,ph=(M.phi||0)*Math.PI/180,c=Math.cos(ph),sn=Math.sin(ph),iq=1/q,cx=M.cx/sc,cy=M.cy/sc;
+  if(Math.abs(q-1)<1e-6)return (x,y)=>Math.hypot(x-cx,y-cy);
+  return (x,y)=>{const dx=x-cx,dy=y-cy,u=dx*c+dy*sn,v=(-dx*sn+dy*c)*iq;return Math.sqrt(u*u+v*v)};
+}
+function mergeBand(c,y0,y1){
+  const {W,w,scale,AL,ex,wk,invE,idxA,idxB,same,lo,lo3,hi,hh,d0,d1,comb,med,kap,out,dom,rBk,bcA}=c,R=c.moon.r;
   const grp=(idx,p,res)=>{
     /* lv: längste, sv: kürzeste Belichtung mit Gewicht > 0; over: ein Bild war im Pixel übersteuert (m ≥ hh) */
     let sw=0,sr=0,sg=0,sb=0,bd=0,bw=0,lv=-1,sv=-1,over=false,shortAll=idx[0];
@@ -2794,15 +2809,12 @@ function mergeFrames(scale,combine){
     /* Kein Bild mit Gewicht: zu dunkel → längste Belichtung; übersteuert → kürzeste (sonst Faktor e_lang/e_kurz zu dunkel) */
     else{const i=over?(sv>=0?sv:shortAll):(lv>=0?lv:shortAll),a=AL[i];res[0]=a[o]*invE[i];res[1]=a[o+1]*invE[i];res[2]=a[o+2]*invE[i];res[3]=i}
   };
-  const md=moonMetric(1);
+  const md=metricOf(c.moon,1);
   const rA=new Float64Array(4),rB=new Float64Array(4);
-  const same=idxA.length===idxB.length&&idxA.every((v,i)=>v===idxB[i]);
-  const comb=combine&&S.useSeries?S.series.filter(s=>s.use&&s.res):[];
-  const vals=new Float64Array((comb.length+1)*3),med=S.combMode==='median',kap=S.combMode==='kappa'&&comb.length>0;
+  const vals=new Float64Array((comb.length+1)*3);
   const tmp=[];
   /* Kappa-Sigma braucht zwei Durchgänge (σ-Karte aus allen Pixeln): hier nur Zone-B-Wert rB und Gewicht bc merken */
-  const rBk=kap?new Float32Array(w*h*3):null,bcA=kap?new Float32Array(w*h):null;
-  for(let y=0;y<h;y++){
+  for(let y=y0;y<y1;y++){
     const py=y*scale;
     for(let x=0;x<w;x++){
       const px=x*scale,p=py*W+px,d=(md(px,py)-R)/R;
@@ -2820,16 +2832,16 @@ function mergeFrames(scale,combine){
           if(!haveB)grp(idxB,p,rB);
           let cnt=1;vals[0]=rB[0];vals[1]=rB[1];vals[2]=rB[2];
           for(const s of comb){
-            const res=s.res;if(!res.cov[p])continue;
-            if(Math.hypot(px-res.mc.cx,py-res.mc.cy)<res.mc.r*(1+d0))continue;
-            vals[cnt*3]=res.rgb[p*3];vals[cnt*3+1]=res.rgb[p*3+1];vals[cnt*3+2]=res.rgb[p*3+2];cnt++;
+            if(!s.cov[p])continue;
+            if(Math.hypot(px-s.mc.cx,py-s.mc.cy)<s.mc.r*(1+d0))continue;
+            vals[cnt*3]=s.rgb[p*3];vals[cnt*3+1]=s.rgb[p*3+1];vals[cnt*3+2]=s.rgb[p*3+2];cnt++;
           }
           if(cnt>1){
-            for(let c=0;c<3;c++){
+            for(let ch=0;ch<3;ch++){
               let m;
-              if(med&&cnt>2){tmp.length=0;for(let q=0;q<cnt;q++)tmp.push(vals[q*3+c]);tmp.sort((u,v)=>u-v);m=cnt&1?tmp[cnt>>1]:(tmp[cnt/2-1]+tmp[cnt/2])/2}
-              else{m=0;for(let q=0;q<cnt;q++)m+=vals[q*3+c];m/=cnt}
-              const dv=bc*(m-rB[c]);if(c===0)r+=dv;else if(c===1)g+=dv;else b+=dv;
+              if(med&&cnt>2){tmp.length=0;for(let q=0;q<cnt;q++)tmp.push(vals[q*3+ch]);tmp.sort((u,v)=>u-v);m=cnt&1?tmp[cnt>>1]:(tmp[cnt/2-1]+tmp[cnt/2])/2}
+              else{m=0;for(let q=0;q<cnt;q++)m+=vals[q*3+ch];m/=cnt}
+              const dv=bc*(m-rB[ch]);if(ch===0)r+=dv;else if(ch===1)g+=dv;else b+=dv;
             }
           }
         }
@@ -2837,8 +2849,32 @@ function mergeFrames(scale,combine){
       out[o*3]=r;out[o*3+1]=g;out[o*3+2]=b;dom[o]=dm;
     }
   }
-  if(kap){perfMark('Kappa-Sigma',{serien:comb.length+1,mpx:+(w*h*(comb.length+1)/1e6).toFixed(2)});S.kappaInfo=kappaCombine(out,w,h,scale,rBk,bcA,comb,d0,md,R)}
-  return {w,h,s:scale,rgb:out,dom,emax};
+}
+function mergeFrames(scale,combine){
+  ensureAligned();
+  const c=mergeCtx(scale,combine,false);if(!c)return null;
+  mergeBand(c,0,c.h);
+  if(c.kap){perfMark('Kappa-Sigma',{serien:c.comb.length+1,mpx:+(c.w*c.h*(c.comb.length+1)/1e6).toFixed(2)});S.kappaInfo=kappaCombine(c)}
+  return {w:c.w,h:c.h,s:c.scale,rgb:c.out,dom:c.dom,emax:c.emax};
+}
+/* Gemeinsamer Speicher für Bilddaten, die Pool-Worker lesen (ausgerichtete Bilder, Serienergebnisse, Fusionspuffer).
+   Nur auf einer „cross-origin isolated“ Seite; sonst normale Arrays (dann rechnet alles im Hauptthread). */
+const SAB_OK=typeof SharedArrayBuffer!=='undefined'&&self.crossOriginIsolated===true;
+function shF32(n){return SAB_OK?new Float32Array(new SharedArrayBuffer(n*4)):new Float32Array(n)}
+function shU8(n){return SAB_OK?new Uint8Array(new SharedArrayBuffer(n)):new Uint8Array(n)}
+const isShared=a=>!!a&&typeof SharedArrayBuffer!=='undefined'&&a.buffer instanceof SharedArrayBuffer;
+/* Zeilen 0…h in k etwa gleiche Bänder */
+function bands(h,k){const out=[];for(let i=0;i<k;i++){const a=Math.floor(h*i/k),b=Math.floor(h*(i+1)/k);if(b>a)out.push([a,b])}return out}
+async function mergeFramesAsync(scale,combine){
+  ensureAligned();
+  const fr=S.frames,comb=combine&&S.useSeries?S.series.filter(s=>s.use&&s.res):[];
+  const par=SAB_OK&&poolInit()&&fr.length&&fr.every(f=>isShared(f.al))&&comb.every(s=>isShared(s.res.rgb)&&isShared(s.res.cov));
+  if(!par)return mergeFrames(scale,combine);
+  const c=mergeCtx(scale,combine,true);if(!c)return null;
+  await Promise.all(bands(c.h,poolSize()).map(([a,b],i)=>poolRun({op:'merge',id:i,c,y0:a,y1:b},[])));
+  if(c.kap){perfMark('Kappa-Sigma',{serien:c.comb.length+1,mpx:+(c.w*c.h*(c.comb.length+1)/1e6).toFixed(2)});S.kappaInfo=await kappaCombineAsync(c)}
+  /* Ergebnis als normale Arrays (GPU-Upload, Historie, Tests erwarten kein SharedArrayBuffer) */
+  return {w:c.w,h:c.h,s:c.scale,rgb:c.out.slice(),dom:c.dom.slice(),emax:c.emax};
 }
 /* ---------- Serien per Kappa-Sigma mitteln (v2.23, gleiche Rechnung wie kerne.kappa_mad_block/kappa_block) ----------
    c(n): Kehrwert des Erwartungswerts der MAD von n Normalwerten (σ = 1), n = 3…32, Monte-Carlo; danach letzter Wert. */
@@ -2848,18 +2884,21 @@ const KAPPA_BOX=4;            /* Radius des σ-Kastens in Arbeitspixeln */
 const KAPPA_VERSATZ=[1.5,3];  /* Ring für den Serien-Versatz: (md − R)/R, also 2,5–4 R */
 /* Median der ersten n Werte von a (a wird sortiert); gerade n: Mittel der beiden mittleren (wie np.median) */
 function medianN(a,n){const t=a.subarray(0,n).sort();return n&1?t[n>>1]:0.5*(t[n/2-1]+t[n/2])}
-/* out enthält die Fusion ohne Serien; rBk/bcA den Zone-B-Wert und das Übergangsgewicht je Ausgabepixel.
+/* c.out enthält die Fusion ohne Serien; c.rBk/c.bcA den Zone-B-Wert und das Übergangsgewicht je Ausgabepixel.
    1) Versatz o_s = Median(Y_s − Y_ref) im Ring 2,5–4 R (Himmel ändert sich zwischen den Serien; nur für die Entscheidung).
    2) σ-Karte: s = c(n)·MAD der versatzbereinigten Luminanzen, Kastenmittel (2·KAPPA_BOX+1)² über gültige Pixel.
    3) Je Pixel zwei Runden (Zentrum Median, dann Mittel der Überlebenden), verwerfen bei |Y − o − Zentrum| > κσ,
       mindestens ceil(n/2) bleiben, sonst alle. Ergebnis = Mittel der Original-RGB der Überlebenden
-      (wird nichts verworfen oder n < 3, exakt der Mittelwert). Ganze RGB-Tripel, damit keine Farbsprünge entstehen. */
-function kappaCombine(out,w,h,scale,rBk,bcA,comb,d0,md,R){
-  const W=S.W,ns=comb.length+1,kap=S.p.serienKappa||3;
-  const Yof=(a,i)=>0.2126*a[i]+0.7152*a[i+1]+0.0722*a[i+2];
-  const offs=new Float64Array(ns);
+      (wird nichts verworfen oder n < 3, exakt der Mittelwert). Ganze RGB-Tripel, damit keine Farbsprünge entstehen.
+   Aufgeteilt in reine Teilschritte (v2.37), die kappaCombineAsync zeilen- bzw. spaltenweise auf den Pool verteilt:
+   kappaVersatz (Hauptthread), kappaSigmaRows (σ je Pixel), kappaBoxRows/kappaBoxCols (Kastenmittel, jede Zeile bzw.
+   Spalte in derselben Summenreihenfolge), kappaApplyRows (verwerfen und mitteln; Zähler sind ganze Zahlen, ihre Summe
+   über Bänder ist exakt). */
+const Yof=(a,i)=>0.2126*a[i]+0.7152*a[i+1]+0.0722*a[i+2];
+function kappaVersatz(c){
+  const {W,w,h,scale,rBk,bcA,comb}=c,R=c.moon.r,md=metricOf(c.moon,1),offs=new Float64Array(comb.length+1);
   for(let j=0;j<comb.length;j++){
-    const res=comb[j].res,dv=[];
+    const res=comb[j],dv=[];
     for(let y=0;y<h;y+=2)for(let x=0;x<w;x+=2){
       const o=y*w+x;if(!(bcA[o]>0))continue;
       const px=x*scale,py=y*scale,p=py*W+px,d=(md(px,py)-R)/R;
@@ -2868,38 +2907,51 @@ function kappaCombine(out,w,h,scale,rBk,bcA,comb,d0,md,R){
     }
     if(dv.length>=100){const t=Float64Array.from(dv);offs[j+1]=medianN(t,t.length)}
   }
-  const vals=new Float64Array(ns*3),Ys=new Float64Array(ns),ids=new Int32Array(ns),tmp=new Float64Array(ns),keep=new Uint8Array(ns);
+  return offs;
+}
+function kappaGather(c,offs){
+  const {W,scale,rBk,comb,d0}=c,ns=comb.length+1;
+  const vals=new Float64Array(ns*3),Ys=new Float64Array(ns),ids=new Int32Array(ns);
   const gather=(x,y,o)=>{
     const px=x*scale,py=y*scale,p=py*W+px;
     vals[0]=rBk[o*3];vals[1]=rBk[o*3+1];vals[2]=rBk[o*3+2];Ys[0]=Yof(vals,0);ids[0]=0;
     let n=1;
     for(let j=0;j<comb.length;j++){
-      const res=comb[j].res;if(!res.cov[p])continue;
+      const res=comb[j];if(!res.cov[p])continue;
       if(Math.hypot(px-res.mc.cx,py-res.mc.cy)<res.mc.r*(1+d0))continue;
       vals[n*3]=res.rgb[p*3];vals[n*3+1]=res.rgb[p*3+1];vals[n*3+2]=res.rgb[p*3+2];Ys[n]=Yof(vals,n*3)-offs[j+1];ids[n]=j+1;n++;
     }
     return n;
   };
-  /* 1. Durchgang: σ je Pixel */
-  const sraw=new Float32Array(w*h).fill(NaN);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  return {vals,Ys,ids,gather};
+}
+/* 1. Durchgang: σ je Pixel (Zeilen y0…y1), sraw vorher mit NaN gefüllt */
+function kappaSigmaRows(c,offs,sraw,y0,y1){
+  const {w,bcA}=c,ns=c.comb.length+1,{Ys,gather}=kappaGather(c,offs),tmp=new Float64Array(ns);
+  for(let y=y0;y<y1;y++)for(let x=0;x<w;x++){
     const o=y*w+x;if(!(bcA[o]>0))continue;
     const n=gather(x,y,o);if(n<3)continue;
     tmp.set(Ys.subarray(0,n));const m=medianN(tmp,n);
     for(let q=0;q<n;q++)tmp[q]=Math.abs(Ys[q]-m);
     sraw[o]=KAPPA_CN[Math.min(n,KAPPA_CN.length+2)-3]*medianN(tmp,n);
   }
-  /* Kastenmittel über gültige Werte, getrennt nach Zeilen und Spalten (Rand = ungültig, wie scipy mode='constant') */
-  const r=Math.max(1,Math.round(KAPPA_BOX/scale)),num=new Float64Array(w*h),den=new Float64Array(w*h),n2=new Float64Array(w*h),d2=new Float64Array(w*h);
-  for(let i=0;i<w*h;i++){const v=sraw[i];if(v===v){num[i]=v;den[i]=1}}
-  for(let y=0;y<h;y++){let a=0,b=0;const ro=y*w;
-    for(let x=-r;x<w;x++){const xi=x+r,xo=x-r-1;if(xi<w){a+=num[ro+xi];b+=den[ro+xi]}if(xo>=0){a-=num[ro+xo];b-=den[ro+xo]}if(x>=0){n2[ro+x]=a;d2[ro+x]=b}}}
-  const sig=new Float32Array(w*h);
-  for(let x=0;x<w;x++){let a=0,b=0;
+}
+/* Kastenmittel über gültige Werte, getrennt nach Zeilen und Spalten (Rand = ungültig, wie scipy mode='constant') */
+function kappaBoxRows(sraw,n2,d2,w,r,y0,y1){
+  for(let y=y0;y<y1;y++){let a=0,b=0;const ro=y*w;
+    for(let x=-r;x<w;x++){const xi=x+r,xo=x-r-1;
+      if(xi<w){const v=sraw[ro+xi];if(v===v){a+=v;b+=1}}
+      if(xo>=0){const v=sraw[ro+xo];if(v===v){a-=v;b-=1}}
+      if(x>=0){n2[ro+x]=a;d2[ro+x]=b}}}
+}
+function kappaBoxCols(n2,d2,sig,w,h,r,x0,x1){
+  for(let x=x0;x<x1;x++){let a=0,b=0;
     for(let y=-r;y<h;y++){const yi=y+r,yo=y-r-1;if(yi<h){a+=n2[yi*w+x];b+=d2[yi*w+x]}if(yo>=0){a-=n2[yo*w+x];b-=d2[yo*w+x]}if(y>=0)sig[y*w+x]=b>1e-9?a/b:NaN}}
-  /* 2. Durchgang: verwerfen und mitteln */
-  const rej=new Float64Array(ns),tot=new Float64Array(ns);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+}
+/* 2. Durchgang: verwerfen und mitteln (Zeilen y0…y1); rej/tot je Serie (ganze Zahlen) */
+function kappaApplyRows(c,offs,sig,y0,y1,rej,tot){
+  const {w,out,rBk,bcA}=c,ns=c.comb.length+1,kap=c.kappa,{vals,Ys,ids,gather}=kappaGather(c,offs),tmp=new Float64Array(ns),keep=new Uint8Array(ns);
+  for(let y=y0;y<y1;y++)for(let x=0;x<w;x++){
     const o=y*w+x,bc=bcA[o];if(!(bc>0))continue;
     const n=gather(x,y,o);if(n<2)continue;
     keep.fill(1,0,n);
@@ -2916,8 +2968,33 @@ function kappaCombine(out,w,h,scale,rBk,bcA,comb,d0,md,R){
     for(let q=0;q<n;q++){tot[ids[q]]++;if(keep[q]){k++;mr+=vals[q*3];mg+=vals[q*3+1];mb+=vals[q*3+2]}else rej[ids[q]]++}
     out[o*3]+=bc*(mr/k-rBk[o*3]);out[o*3+1]+=bc*(mg/k-rBk[o*3+1]);out[o*3+2]+=bc*(mb/k-rBk[o*3+2]);
   }
-  const names=[S.series[S.cur]?S.series[S.cur].name:'bearbeitete Serie',...comb.map(s=>s.name)];
-  return {kappa:kap,kastenRadiusPx:r,serien:names.map((nm,i)=>({name:nm,versatzY:offs[i],verworfenAnteil:tot[i]?rej[i]/tot[i]:0}))};
+}
+function kappaInfoOf(c,offs,r,rej,tot){
+  const names=[S.series[S.cur]?S.series[S.cur].name:'bearbeitete Serie',...S.series.filter(s=>s.use&&s.res).map(s=>s.name)];
+  return {kappa:c.kappa,kastenRadiusPx:r,serien:names.map((nm,i)=>({name:nm,versatzY:offs[i],verworfenAnteil:tot[i]?rej[i]/tot[i]:0}))};
+}
+function kappaCombine(c){
+  const {w,h,scale}=c,P=w*h,ns=c.comb.length+1;c.kappa=S.p.serienKappa||3;
+  const offs=kappaVersatz(c),sraw=new Float32Array(P).fill(NaN);
+  kappaSigmaRows(c,offs,sraw,0,h);
+  const r=Math.max(1,Math.round(KAPPA_BOX/scale)),n2=new Float64Array(P),d2=new Float64Array(P),sig=new Float32Array(P);
+  kappaBoxRows(sraw,n2,d2,w,r,0,h);kappaBoxCols(n2,d2,sig,w,h,r,0,w);
+  const rej=new Float64Array(ns),tot=new Float64Array(ns);
+  kappaApplyRows(c,offs,sig,0,h,rej,tot);
+  return kappaInfoOf(c,offs,r,rej,tot);
+}
+async function kappaCombineAsync(c){
+  const {w,h,scale}=c,P=w*h,ns=c.comb.length+1,k=poolSize();c.kappa=S.p.serienKappa||3;
+  const offs=kappaVersatz(c),sraw=shF32(P);sraw.fill(NaN);
+  const r=Math.max(1,Math.round(KAPPA_BOX/scale)),n2=new Float64Array(new SharedArrayBuffer(P*8)),d2=new Float64Array(new SharedArrayBuffer(P*8)),sig=shF32(P);
+  const run=(op,list,extra)=>Promise.all(list.map(([a,b],i)=>poolRun({op,id:i,c,offs,sraw,n2,d2,sig,w,h,r,a,b,...extra},[])));
+  await run('kSigma',bands(h,k));
+  await run('kBoxR',bands(h,k));
+  await run('kBoxC',bands(w,k));
+  const res=await run('kApply',bands(h,k));
+  const rej=new Float64Array(ns),tot=new Float64Array(ns);
+  for(const x of res)for(let i=0;i<ns;i++){rej[i]+=x.rej[i];tot[i]+=x.tot[i]}
+  return kappaInfoOf(c,offs,r,rej,tot);
 }
 /* Neue Fusion übernehmen: S.hdrLin = linear, S.hdr = mit Korona-Filter (oder dasselbe Objekt) */
 function setHDR(hd){perfMark('Korona-Filter + Profil',{mpx:+(hd.w*hd.h/1e6).toFixed(2)});S.hdrLin=hd;S.hdr=koronaFilter(hd);computeProfile()}
@@ -2928,14 +3005,18 @@ function doMerge(scale){
   if(S.combMode==='kappa'&&S.useSeries)renderSeries();
   S.lastMs=Math.round(performance.now()-t0);
 }
+/* wie doMerge, Fusion und Kappa im Worker-Pool (v2.37) */
+async function doMergeAsync(scale){
+  const t0=performance.now();
+  const hd=await mergeFramesAsync(scale,true);if(!hd)return;
+  setHDR(hd);
+  if(S.combMode==='kappa'&&S.useSeries)renderSeries();
+  S.lastMs=Math.round(performance.now()-t0);
+}
 const sunC=()=>({x:S.moon.cx+S.sun.dx,y:S.moon.cy+S.sun.dy});
 /* Abstand vom Mondmittelpunkt in der Ellipsen-Metrik: auf dem Mondrand gleich r.
    Tief stehende Finsternisse sind durch Refraktion senkrecht leicht abgeplattet. */
-function moonMetric(sc=1){
-  const M=S.moon,q=M.q||1,ph=(M.phi||0)*Math.PI/180,c=Math.cos(ph),sn=Math.sin(ph),iq=1/q,cx=M.cx/sc,cy=M.cy/sc;
-  if(Math.abs(q-1)<1e-6)return (x,y)=>Math.hypot(x-cx,y-cy);
-  return (x,y)=>{const dx=x-cx,dy=y-cy,u=dx*c+dy*sn,v=(-dx*sn+dy*c)*iq;return Math.sqrt(u*u+v*v)};
-}
+function moonMetric(sc=1){return metricOf(S.moon,sc)}
 /* Radialprofil von S.hdr und Himmel je Kanal (für Radialausgleich und Abzug in der Entwicklung) */
 function computeProfile(){S.prof=profilUndHimmel(S.hdr,false)}
 /* Profil ln(Y) je Ring um die Sonnenmitte und Himmel je Kanal von hd. mitSig: zusätzlich Rauschen σ des Himmels (Grün)
@@ -3186,7 +3267,7 @@ function registerSeries(refRgb,refMoon,movRgb,movMoon){
   return {th:best.th,tx:best.tx,ty:best.ty,k,e:best.e,c};
 }
 function warpSeries(movRgb,reg,movMoon){
-  const W=S.W,H=S.H,P=W*H,out=new Float32Array(P*3),cov=new Uint8Array(P),{th,tx,ty,k,c}=reg,ct=Math.cos(th),sn=Math.sin(th);
+  const W=S.W,H=S.H,P=W*H,out=shF32(P*3),cov=shU8(P),{th,tx,ty,k,c}=reg,ct=Math.cos(th),sn=Math.sin(th);
   for(let y=0;y<H;y++)for(let x=0;x<W;x++){
     const u=x-c.x,v=y-c.y,qx=ct*u-sn*v+c.x+tx,qy=sn*u+ct*v+c.y+ty,x0=Math.floor(qx),y0=Math.floor(qy);
     if(x0<1||y0<1||x0>=W-2||y0>=H-2)continue;
@@ -3244,7 +3325,7 @@ async function computeSeries(){
   /* innerhalb von try: wirft das Verschieben oder die Fusion, gibt finally die Oberfläche wieder frei */
   await ensureAlignedAsync();
   let refH=null;if(gpuUse()){try{refH=await gpuMerge(false)}catch(e){gpuFail(e)}}
-  if(!refH)refH=mergeFrames(1,false);
+  if(!refH)refH=await mergeFramesAsync(1,false);
   const refRgb=refH.rgb,refE=refH.emax;
     const todo=S.series.map((s,i)=>i).filter(i=>i!==S.cur&&S.series[i].use);
     const runOne=async(i,call)=>{
@@ -3266,7 +3347,7 @@ async function computeSeries(){
       const mm={...S.moon};
       status(`${s.name}: fusionieren …`,true);perfMark(`${s.name}: fusionieren`,{mpx:+(S.W*S.H*S.frames.length/1e6).toFixed(2),gpu:gpuUse()});await tick();
       let hd=null;if(gpuUse()){try{hd=await gpuMerge(false)}catch(e){gpuFail(e)}}
-      if(!hd)hd=mergeFrames(1,false);
+      if(!hd)hd=await mergeFramesAsync(1,false);
       const ex=exps(),emax=Math.max(...ex);
       /* gleiche Einheit wie die Referenzserie */
       const f0=emax/refE;for(let q=0;q<hd.rgb.length;q++)hd.rgb[q]*=f0;
@@ -3453,7 +3534,7 @@ async function runJob(){
       perfMark(`Fusion (${gpuUse()?'GPU, sonst CPU':'CPU'}${S.useSeries?', Serien '+COMBN[S.combMode]:''})`,{mpx:+(S.W*S.H*S.frames.length/1e6).toFixed(2)});
       if(gpuUse()){try{hd=await gpuMerge(true)}catch(e){gpuFail(e);hd=null}}
       if(hd){setHDR(hd);S.lastMs=Math.round(performance.now()-t0);S.lastDev='GPU'}
-      else{doMerge(gpuUse()?1:j.scale);S.lastDev='CPU'}
+      else{await doMergeAsync(gpuUse()?1:j.scale);S.lastDev='CPU'}
       if(S.needAuto){autoEV();S.needAuto=false}
     }else if(j.kind==='filter'&&S.hdrLin){
       $('#busy').hidden=false;await tick();
@@ -3594,11 +3675,25 @@ ${hotPixels.toString()}
 ${resampleTo.toString()}
 ${lensVignette.toString()}
 ${chromaWarp.toString()}
+const sstep=${sstep.toString()};const Yof=${Yof.toString()};const KAPPA_CN=${JSON.stringify(KAPPA_CN)};
+${metricOf.toString()}
+${mergeBand.toString()}
+${medianN.toString()}
+${kappaGather.toString()}
+${kappaSigmaRows.toString()}
+${kappaBoxRows.toString()}
+${kappaBoxCols.toString()}
+${kappaApplyRows.toString()}
 onmessage=e=>{const d=e.data;
+  if(d.op==='merge'){mergeBand(d.c,d.y0,d.y1);postMessage({id:d.id});return}
+  if(d.op==='kSigma'){kappaSigmaRows(d.c,d.offs,d.sraw,d.a,d.b);postMessage({id:d.id});return}
+  if(d.op==='kBoxR'){kappaBoxRows(d.sraw,d.n2,d.d2,d.w,d.r,d.a,d.b);postMessage({id:d.id});return}
+  if(d.op==='kBoxC'){kappaBoxCols(d.n2,d.d2,d.sig,d.w,d.h,d.r,d.a,d.b);postMessage({id:d.id});return}
+  if(d.op==='kApply'){const ns=d.c.comb.length+1,rej=new Float64Array(ns),tot=new Float64Array(ns);kappaApplyRows(d.c,d.offs,d.sig,d.a,d.b,rej,tot);postMessage({id:d.id,rej,tot});return}
   if(d.op==='prep'){S.W=d.W;S.H=d.H;const hot=d.hot?hotPixels(d.src):0;const rs=resampleTo(d.src,d.W,d.H);if(d.L)lensVignette(rs.cam,d.L);
     postMessage({id:d.id,hot,cam:rs.cam,clip:rs.clip,mx:rs.mx},[rs.cam.buffer,rs.clip.buffer,rs.mx.buffer]);return}
   if(d.op==='chroma'){S.W=d.W;S.H=d.H;chromaWarp(d.cam,d.L,d.disp,d.tca);postMessage({id:d.id,cam:d.cam},[d.cam.buffer]);return}
-  const out=new Float32Array(d.W*d.H*d.ST);warpFrame(d.rgb,d.clip,d.mx,d.W,d.H,d.dx,d.dy,out,d.ST);postMessage({id:d.id,out},[out.buffer])};`;
+  const out=d.out||new Float32Array(d.W*d.H*d.ST);warpFrame(d.rgb,d.clip,d.mx,d.W,d.H,d.dx,d.dy,out,d.ST);postMessage({id:d.id,out},d.out?[]:[out.buffer])};`;
     POOL.url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
     for(let i=0;i<poolSize();i++){const w=new Worker(POOL.url);POOL.ws.push(w);POOL.busy.push(false)}
     return true;
@@ -3625,7 +3720,9 @@ async function ensureAlignedAsync(){
   try{
     const jobs=todo.map(f=>{
       const rgb=f.rgb.slice(),clip=f.clip.slice(),mx=f.mx.slice(),dx=f.dx,dy=f.dy;
-      return poolRun({id:f.id,rgb,clip,mx,W,H,dx,dy,ST},[rgb.buffer,clip.buffer,mx.buffer]).then(r=>({f,out:r.out,dx,dy}));
+      /* Ergebnis direkt in gemeinsamen Speicher (v2.37), damit die Fusion im Pool es ohne Kopie lesen kann */
+      const out=SAB_OK?shF32(W*H*ST):undefined;
+      return poolRun({id:f.id,rgb,clip,mx,W,H,dx,dy,ST,out},[rgb.buffer,clip.buffer,mx.buffer]).then(r=>({f,out:r.out,dx,dy}));
     });
     for(const {f,out,dx,dy} of await Promise.all(jobs)){
       if(f.dx===dx&&f.dy===dy&&S.W===W&&S.H===H){f.al=out;f.dirty=false}
