@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.33';
+const VERSION='2.34';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -388,21 +388,37 @@ function chromaSource(L,c,d,useTca,useOfs){
     return [(Sx+dx-o[0]+0.5)/Fx-0.5,(Sy+dy-o[1]+0.5)/Fy-0.5];
   };
 }
-/* Rot und Blau eines Bildes neu abtasten (Catmull-Rom, auf die 2×2-Nachbarn begrenzt wie warpFrame) */
+/* Rot und Blau eines Bildes neu abtasten (Catmull-Rom, auf die 2×2-Nachbarn begrenzt wie warpFrame).
+   Tempo (v2.34, bitgleich): die Quellstelle aus chromaSource wird hier ohne Closure und ohne Array je Pixel gerechnet,
+   Ausdrücke in derselben Reihenfolge; die Catmull-Rom-Gewichte wie crw(). chromaSource bleibt für die Messung. */
 function chromaWarp(cam,L,disp,useTca){
   const W=S.W,H=S.H,tmp=new Float32Array(W*H);
+  const Fx=2*L.srcW/W,Fy=2*L.srcH/H,t=useTca&&L.prof&&L.prof.tca;
   for(const c of [0,2]){
-    const src=chromaSource(L,c,disp&&disp.angewandt?(c===0?disp.Rv:disp.Bv):null,useTca,true);
-    for(let y=0;y<H;y++)for(let x=0;x<W;x++){
-      const [u,v]=src(x,y),ix=Math.floor(u),iy=Math.floor(v);
-      const cx=clamp(ix,0,W-2),cy=clamp(iy,0,H-2),fx=clamp(u-cx,0,1),fy=clamp(v-cy,0,1),i00=cy*W+cx;
-      const a=cam[i00*3+c],b=cam[(i00+1)*3+c],e=cam[(i00+W)*3+c],g=cam[(i00+W+1)*3+c];
-      let val;
-      if(cx>=1&&cy>=1&&cx<W-2&&cy<H-2){const wx=crw(fx),wy=crw(fy);val=0;
-        for(let j=0;j<4;j++){const rb=(i00+(j-1)*W-1)*3+c;val+=wy[j]*(wx[0]*cam[rb]+wx[1]*cam[rb+3]+wx[2]*cam[rb+6]+wx[3]*cam[rb+9])}
-        const lo=Math.min(a,b,e,g),hi=Math.max(a,b,e,g);val=val<lo?lo:val>hi?hi:val}
-      else val=(a*(1-fx)+b*fx)*(1-fy)+(e*(1-fx)+g*fx)*fy;
-      tmp[y*W+x]=val;
+    const d=disp&&disp.angewandt?(c===0?disp.Rv:disp.Bv):null,dx=d?d[0]:0,dy=d?d[1]:0;
+    const cs=t?(c===0?t.rot:t.blau):null,o=L.ofs?(c===0?L.ofs.R:L.ofs.B):[0,0],o0=o[0],o1=o[1];
+    for(let y=0;y<H;y++){
+      const Ty=(y+0.5)*Fy-0.5;
+      for(let x=0;x<W;x++){
+        const Tx=(x+0.5)*Fx-0.5;let Sx=Tx,Sy=Ty;
+        if(cs){const xn=(Tx-t.x0)/t.fx,yn=(Ty-t.y0)/t.fy,sk=tcaScale(cs,Math.hypot(xn,yn));Sx=t.x0+(Tx-t.x0)*sk;Sy=t.y0+(Ty-t.y0)*sk}
+        const u=(Sx+dx-o0+0.5)/Fx-0.5,v=(Sy+dy-o1+0.5)/Fy-0.5,ix=Math.floor(u),iy=Math.floor(v);
+        const cx=clamp(ix,0,W-2),cy=clamp(iy,0,H-2),fx=clamp(u-cx,0,1),fy=clamp(v-cy,0,1),i00=cy*W+cx;
+        const a=cam[i00*3+c],b=cam[(i00+1)*3+c],e=cam[(i00+W)*3+c],g=cam[(i00+W+1)*3+c];
+        let val;
+        if(cx>=1&&cy>=1&&cx<W-2&&cy<H-2){
+          const x2=fx*fx,x3=x2*fx,y2=fy*fy,y3=y2*fy;
+          const wx0=(-x3+2*x2-fx)/2,wx1=(3*x3-5*x2+2)/2,wx2=(-3*x3+4*x2+fx)/2,wx3=(x3-x2)/2;
+          const wy0=(-y3+2*y2-fy)/2,wy1=(3*y3-5*y2+2)/2,wy2=(-3*y3+4*y2+fy)/2,wy3=(y3-y2)/2;
+          let rb=(i00-W-1)*3+c;val=0;
+          val+=wy0*(wx0*cam[rb]+wx1*cam[rb+3]+wx2*cam[rb+6]+wx3*cam[rb+9]);rb+=W*3;
+          val+=wy1*(wx0*cam[rb]+wx1*cam[rb+3]+wx2*cam[rb+6]+wx3*cam[rb+9]);rb+=W*3;
+          val+=wy2*(wx0*cam[rb]+wx1*cam[rb+3]+wx2*cam[rb+6]+wx3*cam[rb+9]);rb+=W*3;
+          val+=wy3*(wx0*cam[rb]+wx1*cam[rb+3]+wx2*cam[rb+6]+wx3*cam[rb+9]);
+          const lo=Math.min(a,b,e,g),hi=Math.max(a,b,e,g);val=val<lo?lo:val>hi?hi:val}
+        else val=(a*(1-fx)+b*fx)*(1-fy)+(e*(1-fx)+g*fx)*fy;
+        tmp[y*W+x]=val;
+      }
     }
     for(let p=0;p<W*H;p++)cam[p*3+c]=tmp[p];
   }
@@ -1107,32 +1123,47 @@ function fitEllipseRays(c){
   if(!(out.amp>0.25&&out.amp>5*se&&out.amp<0.03*out.R))return null;
   return {cx,cy,a:out.R+out.amp,q:(out.R-out.amp)/(out.R+out.amp),phi:out.phi,rms:out.rms};
 }
+/* Kandidaten für die Mondscheibe: dunkle Zusammenhangskomponenten (Flutfüllung) je Bild und Schwelle, Kreisfit auf die Randpixel.
+   Tempo (v2.34, Ergebnis bitgleich): mask und seen werden nur im Rechteck gelöscht, in dem die letzte Füllung Pixel gesetzt hat,
+   und die Randpixel nur dort gesucht (zeilenweise, also in derselben Reihenfolge wie der Scan über das ganze Bild). Die vier
+   Nachbarn werden ohne Array je Pixel geprüft. Die Komponente und damit cnt, die Randpunkte und der Kreisfit hängen nicht von
+   der Besuchsreihenfolge ab. Bis v2.33 kostete das bei RAW halber Größe ≈ 28 × (Löschen + Scan) von 8 Mpx je Aufruf. */
 function moonCandidates(seed){
   const W=S.W,H=S.H,P=W*H;
   const ex=exps(),order=S.frames.map((_,i)=>i).sort((a,b)=>ex[a]-ex[b]);
-  const mask=new Uint8Array(P),stack=new Int32Array(P),cands=[];
+  const mask=new Uint8Array(P),seen=new Uint8Array(P),stack=new Int32Array(P),cands=[];
   const rExp=S.moon.r;
+  /* Rechtecke (x0, x1, y0, y1 einschließlich) der zuletzt gesetzten mask- bzw. seen-Pixel; leer: x1 < x0 */
+  let mx0=0,mx1=-1,my0=0,my1=-1,sx0=0,sx1=-1,sy0=0,sy1=-1;
+  const clear=(a,x0,x1,y0,y1)=>{for(let y=y0;y<=y1;y++)a.fill(0,y*W+x0,y*W+x1+1)};
   /* mehrere Schwellen: schwache Korona darf nicht in die Mondscheibe "auslaufen", helles Streulicht am Rand nicht die Scheibe verkleinern */
   for(const i of order)for(const thr of [0.015,0.004,0.001,0.0003]){
     const al=S.frames[i].al;
     const dark=p=>{const o=p*ST;return al[o+3]>0&&lumAt(al,o)<thr};
-    const seen=new Uint8Array(P);
+    clear(seen,sx0,sx1,sy0,sy1);sx0=W;sx1=-1;sy0=H;sy1=-1;
     const seeds=[];
     if(seed)seeds.push(Math.round(seed[1])*W+Math.round(seed[0]));
     else for(let y=8;y<H-8;y+=12)for(let x=8;x<W-8;x+=12)seeds.push(y*W+x);
     for(const sp of seeds){
       const sx=sp%W,sy=(sp/W)|0;
       if(sx<1||sy<1||sx>=W-1||sy>=H-1||seen[sp]||!dark(sp))continue;
-      mask.fill(0);let sp2=0,cnt=0,border=false;stack[sp2++]=sp;mask[sp]=1;
+      clear(mask,mx0,mx1,my0,my1);mx0=W;mx1=-1;my0=H;my1=-1;
+      let sp2=0,cnt=0,border=false;stack[sp2++]=sp;mask[sp]=1;
       while(sp2>0){
         const p=stack[--sp2];cnt++;seen[p]=1;
         const x=p%W,y=(p/W)|0;
+        if(x<mx0)mx0=x;if(x>mx1)mx1=x;if(y<my0)my0=y;if(y>my1)my1=y;
         if(x===0||y===0||x===W-1||y===H-1){border=true;continue}
-        for(const q of [p-1,p+1,p-W,p+W]){if(!mask[q]&&dark(q)){mask[q]=1;stack[sp2++]=q}}
+        let q=p-1;if(!mask[q]&&dark(q)){mask[q]=1;stack[sp2++]=q}
+        q=p+1;if(!mask[q]&&dark(q)){mask[q]=1;stack[sp2++]=q}
+        q=p-W;if(!mask[q]&&dark(q)){mask[q]=1;stack[sp2++]=q}
+        q=p+W;if(!mask[q]&&dark(q)){mask[q]=1;stack[sp2++]=q}
       }
+      /* Jedes gesetzte mask-Pixel kommt auch vom Stapel, liegt also im Rechteck; seen ⊆ mask */
+      if(mx0<sx0)sx0=mx0;if(mx1>sx1)sx1=mx1;if(my0<sy0)sy0=my0;if(my1>sy1)sy1=my1;
       if(border||cnt<400||cnt>0.6*P)continue;
       const pts=[];
-      for(let p=0;p<P;p++){if(!mask[p])continue;const x=p%W,y=(p/W)|0;if(!mask[p-1]||!mask[p+1]||!mask[p-W]||!mask[p+W])pts.push(x,y)}
+      for(let y=my0;y<=my1;y++)for(let x=mx0;x<=mx1;x++){const p=y*W+x;if(!mask[p])continue;if(!mask[p-1]||!mask[p+1]||!mask[p-W]||!mask[p+W])pts.push(x,y)}
       const c=fitCircle(Float64Array.from(pts));
       if(!c||c.r<10)continue;
       /* Rundheit: Fläche passt zum Kreis, Kantenpunkte liegen auf dem Kreis */
