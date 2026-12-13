@@ -29,6 +29,8 @@
   {"name": "himmel_vor_filter_an_1", "beschreibung": "Himmel vor dem Filter an, Regler 1 (empfohlener Startwert prüfen: Hintergrund schwarz, äußere Korona noch da?)", "setzen": {"parameter.himmelVorFilter": true, "parameter.himmel": 1}, "erwartung": "anders"},
   {"name": "serien_kappa_aus", "beschreibung": "Kappa-Sigma aus (Mittelwert), nur κ gesetzt: muss pixelgleich sein (v2.23/1.9)", "setzen": {"ansicht.serienModus": "mean", "parameter.serienKappa": 2.5}, "erwartung": "gleich"},
   {"name": "serien_kappa_an", "beschreibung": "Serien per Kappa-Sigma (κ 3). Bei 2 Serien hat jedes Pixel nur 2 Werte: dann exakt Mittelwert, darum gleich; ab 3 Serien Erwartung auf anders setzen", "setzen": {"ansicht.serienModus": "kappa", "parameter.serienKappa": 3}, "erwartung": "gleich"},
+  {"name": "knie_aus", "beschreibung": "Lichter-Knie ausdrücklich aus (Skript 1.11), Werte gesetzt: muss pixelgleich zur Basis sein (Basis-JSON ohne Schlüssel = aus)", "setzen": {"parameter.knie": false, "parameter.knieK": 0.85, "parameter.knieW": 10}, "erwartung": "gleich"},
+  {"name": "knie_an", "beschreibung": "Lichter-Knie an (ab 0,9, Weißpunkt 14): Protuberanz rot statt flach pink, heller Saum weg, Korona unter 0,9 unverändert", "setzen": {"parameter.knie": true, "parameter.knieK": 0.9, "parameter.knieW": 14}, "erwartung": "anders"},
   {"name": "lo_0001", "beschreibung": "Schwarzschwelle 0,1 % statt 0,4 % (Gap-Analyse: −14…21 % Rauschen bei 2–4 R); wirkt auch auf Zone A", "setzen": {"parameter.lo": 0.001}, "erwartung": "anders"}
  ]
 }
