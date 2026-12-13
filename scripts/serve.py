@@ -196,10 +196,10 @@ def raw_datei(q):
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
-    def _raw_antwort(self, daten):
+    def _raw_antwort(self, lesen):
         try:
-            with raw_sem():
-                w, h, b = _raw_halb(daten)
+            with raw_sem():  # Lesen der Datei mit im Semaphor (QA): höchstens Kerne − 2 Dateien gleichzeitig im Speicher
+                w, h, b = _raw_halb(lesen())
         except Exception as e:  # noqa: BLE001 – Fehler an das Tool melden, das dann WASM nimmt
             return self._json(500, {'fehler': f'rawpy: {e}'})
         self.send_response(200)
@@ -224,17 +224,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         port = self.server.server_address[1]
         return {f'127.0.0.1:{port}', f'localhost:{port}'}
 
-    def _fremd(self, post):
+    def _fremd(self):
+        """True für Anfragen, die nicht von der Tool-Seite selbst kommen. Host gegen DNS-Rebinding; Origin (falls mitgeschickt)
+        und Sec-Fetch-Site (ab Tool 2.36 auch bei GET, QA PR 37): Eine fremde Seite kann GETs direkt an 127.0.0.1:<Port>
+        schicken, dann stimmt der Host; lesen kann sie die Antwort nicht, aber sie könnte z. B. RAW-Dekodierungen auslösen."""
         hs = self._hosts()
         if self.headers.get('Host') not in hs:
             return True
         o = self.headers.get('Origin')
-        return post and o is not None and o not in {'http://' + h for h in hs}
+        if o is not None and o not in {'http://' + h for h in hs}:
+            return True
+        sfs = self.headers.get('Sec-Fetch-Site')
+        return sfs is not None and sfs not in ('same-origin', 'none')
 
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
-        if u.path.startswith('/api/') and self._fremd(False):
+        if u.path.startswith('/api/') and self._fremd():
             return self._json(403, {'fehler': 'Nur über 127.0.0.1 oder localhost erlaubt.'})
         if u.path == '/api/voll/pruefen':
             return self._json(200, pruefen())
@@ -244,7 +250,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             f = raw_datei(q)
             if f is None:
                 return self._json(404, {'fehler': 'Datei nicht im RAW-Ordner oder geändert.'})
-            return self._raw_antwort(f.read_bytes())
+            return self._raw_antwort(f.read_bytes)
         if u.path == '/api/voll/status':
             return self._json(*status(q.get('id', '')))
         if u.path == '/api/voll/datei':
@@ -266,7 +272,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
-        if self._fremd(True):
+        if self._fremd():
             return self._json(403, {'fehler': 'Nur von der Tool-Seite erlaubt.'})
         if u.path == '/api/voll/start':
             p = pruefen()
