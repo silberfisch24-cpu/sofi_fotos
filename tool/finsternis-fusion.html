@@ -253,7 +253,7 @@ a.dl{color:var(--accent)}
     <dt>Bilder je Serie</dt><dd>Standard 7 (1–20). Nur Ersatz, wenn die Serien nicht erkennbar sind (Belichtungszeit weder im EXIF noch im Dateinamen): Dann werden die nach Namen sortierten Dateien in Gruppen dieser Größe geteilt.</dd>
     <dt>Kurve TIFF/JPEG</dt><dd>Tonkurve von Nicht-RAW-Dateien, damit sie linearisiert werden. „automatisch“ liest sie aus der Datei.</dd>
     <dt>Demo / Demo ×3</dt><dd>Künstliche Reihe mit bekannter Wahrheit (×3: drei Serien, eine mit Diamantring).</dd>
-    <dt>Serien</dt><dd>Liste mit Haken „verwenden“. <b>Serien berechnen</b> fusioniert jede Serie, richtet sie an der inneren Korona (1,25–2,5 R) nach Drehung und Versatz aus (auf leicht geglätteten Bildern, σ 1 Arbeitspixel wie im Vollauflösungs-Skript) und erkennt Streulicht. <b>kombinieren</b>: Mittelwert (bestes Rauschen), Median (robust, aber ≈20 % mehr Rauschen) oder Kappa-Sigma (ab 3 Werten je Pixel: Ausreißer wie kosmische Treffer oder Registrierkanten fliegen raus, sonst wie Mittelwert, ≈2 % mehr Rauschen; κ unter Fusion). Nur in Zone B. Flächiges Streulicht (Diamantring) fängt die Streulicht-Prüfung, nicht Kappa-Sigma. Den größten Rauschgewinn bringen mehr Serien (18 statt 2: Rauschen ×0,33) und eine Schwarzschwelle von 0,1 %.</dd>
+    <dt>Serien</dt><dd>Liste mit Haken „verwenden“. <b>Serien berechnen</b> fusioniert jede Serie, richtet sie an der inneren Korona (1,25–2,5 R) nach Drehung und Versatz aus (auf leicht geglätteten Bildern, σ 1 Arbeitspixel wie im Vollauflösungs-Skript) und erkennt Streulicht. <b>kombinieren</b>: Mittelwert (bestes Rauschen), Median (robust, aber ≈20 % mehr Rauschen) oder Kappa-Sigma (ab 3 Werten je Pixel: Ausreißer wie kosmische Treffer oder Registrierkanten fliegen raus, sonst wie Mittelwert, ≈2 % mehr Rauschen; κ unter Fusion). Nur in Zone B. Flächiges Streulicht (Diamantring) fängt die Streulicht-Prüfung, nicht Kappa-Sigma. Eine Serie wird als <b>auffällig</b> markiert (nur Hinweis, sie bleibt gewählt), wenn ihre Drehung über 0,1° liegt (die Bildfelddrehung über die ganze Totalität ist nur ≈ 0,04°), ihr Helligkeitsfaktor außerhalb 0,75–1,33 liegt (Durchsicht oder Streulicht) oder Kappa-Sigma mehr als 20 % ihrer Werte verwirft; dann besser abwählen. Das Vollauflösungs-Skript meldet dasselbe und protokolliert zusätzlich, wie weit seine Ausrichtung von der Vorschau abweicht. Den größten Rauschgewinn bringen mehr Serien (18 statt 2: Rauschen ×0,33) und eine Schwarzschwelle von 0,1 %.</dd>
     <dt>Historie</dt><dd>Jeder Schritt mit Vorschau beim Überfahren; Klick stellt ihn wieder her. Zurück/Vor (Strg+Z / Strg+Umschalt+Z), Leeren.</dd>
     <dt>Info</dt><dd>Bildzahl, Größen, Rechner, Zeiten, Hot-Pixel, Mond (Mitte, Radius), Randgüte, Abplattung, Weißabgleich, letzte Meldung.</dd>
   </dl>
@@ -3914,6 +3914,17 @@ function renderTable(){
     tb.appendChild(tr);
   });
 }
+/* Plausibilität einer weiteren Serie (nur Hinweis, nichts wird automatisch abgewählt; Skript: plausi_serie).
+   Bildfelddrehung über die ganze Totalität ≈ 0,04° (2,87°/h); die Korona ist in 57 s konstant, ein Helligkeitsfaktor
+   außerhalb 0,75…1,33 kommt von Durchsicht oder Streulicht (18-Serien-Lauf 13.12.: Serie 18 −0,29°, ×0,51, 60–83 % verworfen). */
+const PLAUSI={DREH:0.1,K0:0.75,K1:1.33,KAPPA:0.2};
+function plausiSerie(r,ki){
+  const g=[];
+  if(r&&Math.abs(r.th)>PLAUSI.DREH)g.push(`Drehung ${r.th.toFixed(2)}°`);
+  if(r&&(r.k<PLAUSI.K0||r.k>PLAUSI.K1))g.push(`Helligkeit ×${r.k.toFixed(2)}`);
+  if(ki&&ki.verworfenAnteil>PLAUSI.KAPPA)g.push(`κσ ${(100*ki.verworfenAnteil).toFixed(0)} % verworfen`);
+  return g.join(', ');
+}
 function renderSeries(){
   const host=$('#serlist');if(!host)return;
   const n=S.series.length;
@@ -3925,7 +3936,8 @@ function renderSeries(){
     /* Kappa-Sigma: Anteil verworfener Werte dieser Serie (über 5 % auffällig) */
     const ki=S.useSeries&&S.combMode==='kappa'&&S.kappaInfo?S.kappaInfo.serien.find(x=>x.name===s.name):null;
     const kv=ki?` · κσ ${(100*ki.verworfenAnteil).toFixed(1)} % verworfen`:'',kw=ki&&ki.verworfenAnteil>0.05?`<span class="warn">${kv}</span>`:kv;
-    const info=(i===S.cur?'liefert Rand und Protuberanzen':r?`${r.th.toFixed(2)}° · ${r.tx.toFixed(1)}/${r.ty.toFixed(1)} px · ×${r.k.toFixed(2)}`:'noch nicht gerechnet')+kw+gl;
+    const pl=i===S.cur?'':plausiSerie(r,ki),pw=pl?` <span class="warn">· auffällig (${pl}), besser abwählen</span>`:'';
+    const info=(i===S.cur?'liefert Rand und Protuberanzen':r?`${r.th.toFixed(2)}° · ${r.tx.toFixed(1)}/${r.ty.toFixed(1)} px · ×${r.k.toFixed(2)}`:'noch nicht gerechnet')+kw+gl+pw;
     return `<div class="row"><label><input type="checkbox" data-s="${i}" ${s.use||i===S.cur?'checked':''} ${i===S.cur?'disabled':''}> ${esc(s.name)}${s.files?` (${s.files.length} Bilder)`:''}</label><span style="flex:1"></span><button class="btn ic" data-sedit="${i}" ${i===S.cur?'disabled':''} title="Diese Serie bearbeiten (liefert Rand und Protuberanzen)">${i===S.cur?'aktiv':'wählen'}</button></div><div class="info" title="${info.replace(/<[^>]+>/g,'')}">${info}</div>`;
   }).join('');
 }

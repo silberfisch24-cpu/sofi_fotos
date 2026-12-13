@@ -1003,6 +1003,40 @@ def merge_series(K, s, p, want_b):
 REG_D0, REG_D1 = 1.25, 2.5  # nur innere Korona, beide Monde bis 1,25 R ausgeblendet (wie REG im Tool ab v2.12)
 
 
+# Plausibilität einer weiteren Serie (nur Hinweis, nichts wird abgewählt; Tool: plausiSerie/PLAUSI).
+# Bildfelddrehung über die ganze Totalität ≈ 0,04° (2,87°/h); die Korona ist in 57 s konstant, ein Helligkeitsfaktor
+# außerhalb 0,75…1,33 kommt von Durchsicht oder Streulicht (18-Serien-Lauf 13.12.: Serie 18 −0,29°, ×0,51, 60 % verworfen).
+PLAUSI = {'dreh': 0.1, 'k0': 0.75, 'k1': 1.33, 'kappa': 0.2}
+# Abweichung zur Tool-Vorschau, ab der das Protokoll „Vorschau weicht ab“ meldet (Drehung in Grad, Versatz in Arbeitspixeln)
+TOOL_TOL = {'dreh': 0.05, 'versatz': 0.5}
+
+
+def plausi_serie(dreh_grad=None, k=None, verworfen=None):
+    g = []
+    if dreh_grad is not None and abs(dreh_grad) > PLAUSI['dreh']:
+        g.append(f'Drehung {dreh_grad:.2f}°')
+    if k is not None and not (PLAUSI['k0'] <= k <= PLAUSI['k1']):
+        g.append(f'Helligkeit ×{k:.2f}')
+    if verworfen is not None and verworfen > PLAUSI['kappa']:
+        g.append(f'Kappa-Sigma {100 * verworfen:.0f} % verworfen')
+    return g
+
+
+def abweichung_tool(s, reg, mm, F, to_full):
+    """Registrierung und Mond des Skripts gegen die Tool-Werte im JSON (Versätze in Arbeitspixeln)."""
+    if s.get('drehungGrad') is None or not s.get('versatz'):
+        return None
+    a = {'drehungGrad': reg['th'] / DEG - s['drehungGrad'],
+         'versatzArbeitspx': [reg['tx'] / F - s['versatz'][0], reg['ty'] / F - s['versatz'][1]]}
+    if s.get('helligkeit'):
+        a['helligkeitRel'] = reg['k'] / s['helligkeit'] - 1
+    jm = s.get('mond')
+    if jm:
+        a['mondArbeitspx'] = [(mm['cx'] - to_full(jm['cx'])) / F, (mm['cy'] - to_full(jm['cy'])) / F, mm['r'] / F - jm['r']]
+    a['vorschauWeichtAb'] = bool(abs(a['drehungGrad']) > TOOL_TOL['dreh'] or math.hypot(*a['versatzArbeitspx']) > TOOL_TOL['versatz'])
+    return a
+
+
 def register_series(K, refL, ref_moon, Lb, mov_moon, F, init=None, npts=(20000, 200000), trunc=0.0):
     """Serie an der Korona auf die Referenz legen (registerSeries im Tool):
     q = Rot(θ)·(p − c) + c + t mit c = Mondmitte der Referenz; Kosten = Varianz der Log-Differenz im Ring
@@ -1474,6 +1508,14 @@ def main():
                     log(f'  {name}: Registrierung fehlgeschlagen, wird ausgelassen')
                     continue
                 log(f'  Drehung {reg["th"] / DEG:.4f}°, Versatz ({reg["tx"]:.2f}, {reg["ty"]:.2f}) px, Helligkeit ×{reg["k"]:.4f}')
+                ab = abweichung_tool(s, reg, si['moon'], F, to_full)
+                if ab:
+                    log(f'  Abweichung zum Tool: Drehung {ab["drehungGrad"]:+.3f}°, Versatz ({ab["versatzArbeitspx"][0]:+.2f}, '
+                        f'{ab["versatzArbeitspx"][1]:+.2f}) Arbeitspx' + (', Helligkeit %+.2f %%' % (100 * ab['helligkeitRel']) if 'helligkeitRel' in ab else '')
+                        + ('  ← Vorschau weicht ab' if ab['vorschauWeichtAb'] else ''))
+                pl = plausi_serie(reg['th'] / DEG, reg['k'])
+                if pl:
+                    log(f'  {name}: auffällig ({", ".join(pl)}), besser abwählen')
                 rgbm = np.lib.format.open_memmap(os.path.join(cache, f'serie{i + 1}_rgb.npy'), 'w+', np.float32, (H, W, 3))
                 covm = np.lib.format.open_memmap(os.path.join(cache, f'serie{i + 1}_cov.npy'), 'w+', np.uint8, (H, W))
                 cx, cy = reg['c']
@@ -1486,7 +1528,8 @@ def main():
                 done.append({'i': i, 'name': name, 'rgb': rgbm, 'cov': covm, 'mc': mc, 'json': s})
                 prot['serien'].append({'name': name, 'bilder': [dict(f, dx=si['shifts'][j][0], dy=si['shifts'][j][1], belichtungGemessen=si['em'][j])
                                                                  for j, f in enumerate(si['frames'])], 'mond': mm, 'farbversatz': si['farbversatz'],
-                                       'drehungGrad': reg['th'] / DEG, 'versatz': [reg['tx'], reg['ty']], 'helligkeit': reg['k']})
+                                       'drehungGrad': reg['th'] / DEG, 'versatz': [reg['tx'], reg['ty']], 'helligkeit': reg['k'],
+                                       'abweichungTool': ab, 'hinweis': pl})
             except (RuntimeError, SystemExit) as e:
                 log(f'  {name}: {e} – wird ausgelassen')
         # Streulicht-Prüfung
@@ -1523,6 +1566,13 @@ def main():
         if comb_mode == 'kappa':
             kap = float(a.kappa if a.kappa is not None else (p.get('serienKappa') or 3.0))
             prot['kappa'] = kappa_combine(K, hdr, ref_B, done, moon, p, mcx, mcy, mcr, bh, kap, F)
+            for ks in prot['kappa']['serien'][1:]:
+                pl = plausi_serie(verworfen=ks['verworfenAnteil'])
+                if pl:
+                    log(f'  {ks["name"]}: auffällig ({", ".join(pl)}), besser abwählen')
+                    for ps in prot['serien']:
+                        if ps['name'] == ks['name']:
+                            ps['hinweis'] = (ps.get('hinweis') or []) + pl
         else:
             for y0 in range(0, H, bh):
                 y1 = min(H, y0 + bh)
