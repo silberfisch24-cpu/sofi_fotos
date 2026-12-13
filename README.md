@@ -111,6 +111,10 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
 - Serien-Registrierung (v2.26): `node tests/tool_v226.js` (synthetische Korona mit 2 % und 5 % Rauschen,
   Drehung 0°/0,15°/0,6°; die Log-Bilder werden vor der Suche mit σ 1 Arbeitspixel geglättet wie im Skript, das behebt
   Nebenminima der Drehung, z. B. −0,145° statt ≈ 0° bei Serie 5 und 7 im 18-Serien-Lauf).
+- Serien-Hinweise (v2.27/Skript 1.12): `node tests/tool_v227.js` (Plausibilität je Serie: Drehung > 0,1°, Helligkeit
+  außerhalb 0,75–1,33, Kappa-Sigma > 20 % verworfen). Das Skript schreibt je Serie `abweichungTool` (Skript minus
+  Tool-JSON: Drehung, Versatz und Mond in Arbeitspixeln, Helligkeit) und `hinweis` ins Protokoll; testvarianten
+  zeigt beides im Bericht („Vorschau gegen Export“).
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 

@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.26';
+const VERSION='2.27';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -2390,6 +2390,17 @@ function renderTable(){
     tb.appendChild(tr);
   });
 }
+/* Plausibilität einer weiteren Serie (nur Hinweis, nichts wird automatisch abgewählt; Skript: plausi_serie).
+   Bildfelddrehung über die ganze Totalität ≈ 0,04° (2,87°/h); die Korona ist in 57 s konstant, ein Helligkeitsfaktor
+   außerhalb 0,75…1,33 kommt von Durchsicht oder Streulicht (18-Serien-Lauf 13.12.: Serie 18 −0,29°, ×0,51, 60–83 % verworfen). */
+const PLAUSI={DREH:0.1,K0:0.75,K1:1.33,KAPPA:0.2};
+function plausiSerie(r,ki){
+  const g=[];
+  if(r&&Math.abs(r.th)>PLAUSI.DREH)g.push(`Drehung ${r.th.toFixed(2)}°`);
+  if(r&&(r.k<PLAUSI.K0||r.k>PLAUSI.K1))g.push(`Helligkeit ×${r.k.toFixed(2)}`);
+  if(ki&&ki.verworfenAnteil>PLAUSI.KAPPA)g.push(`κσ ${(100*ki.verworfenAnteil).toFixed(0)} % verworfen`);
+  return g.join(', ');
+}
 function renderSeries(){
   const host=$('#serlist');if(!host)return;
   const n=S.series.length;
@@ -2401,7 +2412,8 @@ function renderSeries(){
     /* Kappa-Sigma: Anteil verworfener Werte dieser Serie (über 5 % auffällig) */
     const ki=S.useSeries&&S.combMode==='kappa'&&S.kappaInfo?S.kappaInfo.serien.find(x=>x.name===s.name):null;
     const kv=ki?` · κσ ${(100*ki.verworfenAnteil).toFixed(1)} % verworfen`:'',kw=ki&&ki.verworfenAnteil>0.05?`<span class="warn">${kv}</span>`:kv;
-    const info=(i===S.cur?'liefert Rand und Protuberanzen':r?`${r.th.toFixed(2)}° · ${r.tx.toFixed(1)}/${r.ty.toFixed(1)} px · ×${r.k.toFixed(2)}`:'noch nicht gerechnet')+kw+gl;
+    const pl=i===S.cur?'':plausiSerie(r,ki),pw=pl?` <span class="warn">· auffällig (${pl}), besser abwählen</span>`:'';
+    const info=(i===S.cur?'liefert Rand und Protuberanzen':r?`${r.th.toFixed(2)}° · ${r.tx.toFixed(1)}/${r.ty.toFixed(1)} px · ×${r.k.toFixed(2)}`:'noch nicht gerechnet')+kw+gl+pw;
     return `<div class="row"><label><input type="checkbox" data-s="${i}" ${s.use||i===S.cur?'checked':''} ${i===S.cur?'disabled':''}> ${esc(s.name)}${s.files?` (${s.files.length} Bilder)`:''}</label><span style="flex:1"></span><button class="btn ic" data-sedit="${i}" ${i===S.cur?'disabled':''} title="Diese Serie bearbeiten (liefert Rand und Protuberanzen)">${i===S.cur?'aktiv':'wählen'}</button></div><div class="info" title="${info.replace(/<[^>]+>/g,'')}">${info}</div>`;
   }).join('');
 }
