@@ -16,6 +16,14 @@ Leistungsmessung (Schalter „Leistung messen“ im Tool, ab v2.24; braucht psut
   POST /api/leistung/start          {"konfiguration": {...}}  höchstens eine Messung gleichzeitig
   POST /api/leistung/marke          {"name": "…", "extra": {...}}  neue Phase (Text ≤ 200 Zeichen)
   POST /api/leistung/stopp          {"browser": [...], "konfiguration": {...}} → ergebnis/leistung/<Zeit>/leistung.json/.md
+RAW nativ dekodieren (ab Tool 2.36, braucht rawpy): statt LibRaw-WASM im Browser liest der Server die Pixel mit rawpy
+(dieselbe LibRaw, nativ und auf allen Kernen). Gleiche Optionen wie RAW_OPTS im Tool; das Tool vergleicht die erste Datei
+jeder Sitzung bitweise mit der WASM-Dekodierung und schaltet bei der kleinsten Abweichung auf WASM zurück.
+  GET  /api/raw/pruefen             {"ok": bool, "libraw": "0.22.2", "prozesse": n}
+  GET  /api/raw/halb?ordner=…&name=…&groesse=…&zeit=…   liest die Datei selbst aus dem RAW-Ordner (wie beim Vollexport);
+                                    nur der Dateiname zählt, Größe und Änderungszeit müssen zur Datei im Browser passen
+                                    → uint16 RGB (Zeile für Zeile), Kopf X-Breite/X-Hoehe; 404, wenn die Datei nicht passt
+  Kein Hochladen: 21 MB je Datei hochzuladen war im Test langsamer als die WASM-Dekodierung selbst.
 Ausgabe nach <Repo>/ergebnis/<Zeitstempel>/. Nur 127.0.0.1. Alle /api-Anfragen brauchen den Host 127.0.0.1:<Port> oder
 localhost:<Port> (gegen DNS-Rebinding: eine fremde Domain, die auf 127.0.0.1 zeigt, schickt ihren eigenen Host-Namen),
 POST zusätzlich, falls vorhanden, eine Origin aus derselben Liste. So kann keine fremde Webseite im Browser Läufe starten. Das Skript läuft als eigener Prozess mit demselben Python wie der Server.
@@ -130,7 +138,80 @@ def status(lid):
     return 200, {'laeuft': code is None, 'code': code, 'zeilen': zeilen, 'dateien': dateien, 'ordner': str(l['dir'])}
 
 
+# ---- RAW nativ (rawpy) ----
+RAW_SEM = None
+
+
+def _raw_halb(daten):
+    """Wie RAW_OPTS im Tool: halbe Größe, 16 Bit, Gamma 1, kein Auto-Hell, kein WB (user_wb 1), Kamera-RGB,
+    lineare Interpolation (user_qual 0), Lichter abschneiden (highlight 0), Weißpunkt fest (adjust_maximum_thr 0)."""
+    import io
+    import rawpy
+    with rawpy.imread(io.BytesIO(daten)) as r:
+        a = r.postprocess(half_size=True, output_bps=16, gamma=(1, 1), no_auto_bright=True, use_camera_wb=False,
+                          use_auto_wb=False, user_wb=[1, 1, 1, 1], output_color=rawpy.ColorSpace.raw,
+                          demosaic_algorithm=rawpy.DemosaicAlgorithm.LINEAR, highlight_mode=rawpy.HighlightMode.Clip,
+                          adjust_maximum_thr=0.0)
+    return a.shape[1], a.shape[0], a.astype('<u2', copy=False).tobytes()
+
+
+def raw_pruefen():
+    if importlib.util.find_spec('rawpy') is None:
+        return {'ok': False, 'grund': 'rawpy fehlt (pip install rawpy)'}
+    import rawpy
+    return {'ok': True, 'libraw': '.'.join(map(str, rawpy.libraw_version)), 'prozesse': _raw_prozesse()}
+
+
+def _raw_prozesse():
+    return max(1, min(12, (os.cpu_count() or 4) - 2))
+
+
+def raw_sem():
+    """Höchstens so viele gleichzeitige Dekodierungen wie Kerne − 2. Jede Anfrage läuft im eigenen Thread des
+    ThreadingHTTPServer; rawpy gibt beim Dekodieren das GIL frei (gemessen: 4 Threads ≈ 1,6× schneller als seriell auf
+    4 Kernen). Prozesse wären nicht schneller: 21 MB hin und 49 MB zurück zu kopieren kostete je Datei ≈ 1 s."""
+    global RAW_SEM
+    if RAW_SEM is None:
+        RAW_SEM = threading.BoundedSemaphore(_raw_prozesse())
+    return RAW_SEM
+
+
+RAWX = {'.cr3', '.cr2', '.crw', '.dng', '.arw', '.nef', '.nrw', '.orf', '.raf', '.rw2', '.pef', '.srw', '.3fr', '.iiq'}
+
+
+def raw_datei(q):
+    """Datei aus dem RAW-Ordner, wenn Name (ohne Pfad, RAW-Endung), Größe und Änderungszeit (± 2 s) passen, sonst None."""
+    ordner = pathlib.Path(q.get('ordner', '')).expanduser()
+    name = pathlib.Path(q.get('name', '')).name
+    if not name or pathlib.Path(name).suffix.lower() not in RAWX or not ordner.is_dir():
+        return None
+    f = ordner / name
+    try:
+        st = f.stat()
+        if st.st_size != int(q.get('groesse', -1)) or abs(st.st_mtime * 1000 - float(q.get('zeit', 0))) > 2000:
+            return None
+    except (OSError, ValueError):
+        return None
+    return f
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def _raw_antwort(self, lesen):
+        try:
+            with raw_sem():  # Lesen der Datei mit im Semaphor (QA): höchstens Kerne − 2 Dateien gleichzeitig im Speicher
+                w, h, b = _raw_halb(lesen())
+        except Exception as e:  # noqa: BLE001 – Fehler an das Tool melden, das dann WASM nimmt
+            return self._json(500, {'fehler': f'rawpy: {e}'})
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/octet-stream')
+        self.send_header('X-Breite', str(w))
+        self.send_header('X-Hoehe', str(h))
+        self.send_header('Content-Length', str(len(b)))
+        self.end_headers()
+        mv = memoryview(b)  # in 1-MB-Stücken wie beim Ausliefern von Dateien
+        for i in range(0, len(mv), 1 << 20):
+            self.wfile.write(mv[i:i + (1 << 20)])
+
     def _json(self, code, obj):
         b = json.dumps(obj, ensure_ascii=False).encode('utf-8')
         self.send_response(code)
@@ -143,20 +224,33 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         port = self.server.server_address[1]
         return {f'127.0.0.1:{port}', f'localhost:{port}'}
 
-    def _fremd(self, post):
+    def _fremd(self):
+        """True für Anfragen, die nicht von der Tool-Seite selbst kommen. Host gegen DNS-Rebinding; Origin (falls mitgeschickt)
+        und Sec-Fetch-Site (ab Tool 2.36 auch bei GET, QA PR 37): Eine fremde Seite kann GETs direkt an 127.0.0.1:<Port>
+        schicken, dann stimmt der Host; lesen kann sie die Antwort nicht, aber sie könnte z. B. RAW-Dekodierungen auslösen."""
         hs = self._hosts()
         if self.headers.get('Host') not in hs:
             return True
         o = self.headers.get('Origin')
-        return post and o is not None and o not in {'http://' + h for h in hs}
+        if o is not None and o not in {'http://' + h for h in hs}:
+            return True
+        sfs = self.headers.get('Sec-Fetch-Site')
+        return sfs is not None and sfs not in ('same-origin', 'none')
 
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
-        if u.path.startswith('/api/') and self._fremd(False):
+        if u.path.startswith('/api/') and self._fremd():
             return self._json(403, {'fehler': 'Nur über 127.0.0.1 oder localhost erlaubt.'})
         if u.path == '/api/voll/pruefen':
             return self._json(200, pruefen())
+        if u.path == '/api/raw/pruefen':
+            return self._json(200, raw_pruefen())
+        if u.path == '/api/raw/halb':
+            f = raw_datei(q)
+            if f is None:
+                return self._json(404, {'fehler': 'Datei nicht im RAW-Ordner oder geändert.'})
+            return self._raw_antwort(f.read_bytes)
         if u.path == '/api/voll/status':
             return self._json(*status(q.get('id', '')))
         if u.path == '/api/voll/datei':
@@ -178,7 +272,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
-        if self._fremd(True):
+        if self._fremd():
             return self._json(403, {'fehler': 'Nur von der Tool-Seite erlaubt.'})
         if u.path == '/api/voll/start':
             p = pruefen()

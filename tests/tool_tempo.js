@@ -3,6 +3,7 @@
 // RAWORDNER: eine Serie CR3 (z. B. IMG_9380–9386). Lädt sie bei RAW halber Größe und vergleicht im selben Seitenzustand
 // die alten Funktionen (unten als Text, Stand v2.33) mit den neuen: moonCandidates (mit Startpunkt und Rasterstart,
 // alle Bilder × Schwellen) und chromaWarp (alle Bilder, mit/ohne Querfarbfehler, mit Farbversatz). Dazu die Laufzeiten.
+// Ab v2.36: RAW nativ über serve.py (rawpy) gegen LibRaw-WASM bitweise (RAWORDNER = Ordner auf dem Server-Rechner).
 // Ab v2.35 zusätzlich: Bildvorbereitung (Hot-Pixel, Verkleinern, Vignettierung) und chromaWarp im Worker-Pool gegen den Hauptthread.
 const {chromium}=require('playwright');const fs=require('fs'),path=require('path');
 const DIR=process.argv[2],URL_=process.argv[3]||'http://127.0.0.1:8765/finsternis-fusion.html';
@@ -102,6 +103,21 @@ window.chromaWarpAlt=function(cam,L,disp,useTca){
   console.log(`Pool ${r2.pool} Worker: Vorbereitung gleich ${r2.prep}, Hot-Pixel ${r2.hot[0]}/${r2.hot[1]} (Laden ${r2.hot[2]}), chromaWarp gleich ${r2.chroma}`);
   if(!r2.prep)fail.push('Vorbereitung Pool ≠ Hauptthread');if(r2.hot[0]!==r2.hot[1]||r2.hot[0]!==r2.hot[2])fail.push('Hot-Pixel-Zahl');if(!r2.chroma)fail.push('chromaWarp Pool ≠ Hauptthread');
   for(const k in r2.ms)console.log(`${k}: ${(r2.ms[k]/1000).toFixed(2)} s`);
+  /* RAW nativ (v2.36): serve.py/rawpy gegen LibRaw-WASM, alle Dateien bitweise; braucht rawpy auf dem Server */
+  const r3=await pg.evaluate(async dir=>{
+    await nativInit();if(!NATIV.ok)return {aus:NATIV.grund};
+    document.getElementById('vollordner').value=dir;
+    const files=__S.series[__S.cur].files,o={gleich:0,n:files.length,ms:{nativ:0,wasm:0},libraw:NATIV.libraw};
+    for(const f of files){let t=performance.now();const a=await rawNativ(f);o.ms.nativ+=performance.now()-t;
+      t=performance.now();const b=await withLib(async call=>{await call('open',new Uint8Array(await f.arrayBuffer()),RAW_OPTS);return call('imageData')});o.ms.wasm+=performance.now()-t;
+      if(a&&a.width===b.width&&a.height===b.height&&a.data.length===b.data.length&&a.data.every((v,i)=>v===b.data[i]))o.gleich++}
+    /* falscher Ordner → null (WASM), keine Ausnahme */
+    document.getElementById('vollordner').value=dir+'/gibt-es-nicht';o.fehlt=await rawNativ(files[0]);
+    return o;
+  },DIR);
+  if(r3.aus)console.log('RAW nativ nicht geprüft:',r3.aus);
+  else{console.log(`RAW nativ (LibRaw ${r3.libraw}): ${r3.gleich}/${r3.n} Dateien bitgleich zu WASM, nativ ${(r3.ms.nativ/1000).toFixed(2)} s, WASM ${(r3.ms.wasm/1000).toFixed(2)} s (nacheinander); falscher Ordner → ${r3.fehlt}`);
+    if(r3.gleich!==r3.n)fail.push('RAW nativ ≠ WASM');if(r3.fehlt!==null)fail.push('falscher Ordner nicht abgefangen')}
   console.log(`${r.W}×${r.H}, Objektiv-Daten ${r.lens}`);
   r.mond.forEach((m,i)=>{console.log(`Mondsuche Start ${['in der Scheibe','daneben','Raster'][i]}: ${m.n} Kandidaten, gleich ${m.gleich}`);if(!m.gleich)fail.push('moonCandidates '+i)});
   r.chroma.forEach((ok,i)=>{console.log(`chromaWarp Fall ${i+1}: gleich ${ok}`);if(!ok)fail.push('chromaWarp '+(i+1))});

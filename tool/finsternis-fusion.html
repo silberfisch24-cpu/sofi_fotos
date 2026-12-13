@@ -1478,7 +1478,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.35';
+const VERSION='2.36';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -1547,13 +1547,39 @@ function createLib(){
   return {call,close:()=>{w.terminate();URL.revokeObjectURL(wasmUrl);URL.revokeObjectURL(srcUrl)}};
 }
 async function withLib(fn){const L=createLib();try{return await fn(L.call)}finally{L.close()}}
-/* Mehrere RAW-Dateien gleichzeitig dekodieren: je Datei ein eigener LibRaw-Worker (bis zu 6 parallel) */
+/* RAW-Pixel nativ über serve.py (v2.36): rawpy nutzt dieselbe LibRaw wie die WASM-Fassung, nativ etwa 3,5× schneller je
+   Datei und auf allen Kernen. Metadaten und Farbdaten kommen weiter aus der WASM-LibRaw (open + metadata ≈ 85 ms je Datei),
+   nur imageData entfällt. Die erste Datei jeder Sitzung wird zusätzlich mit WASM dekodiert und bitweise verglichen; bei der
+   kleinsten Abweichung (andere LibRaw-Version) oder einem Serverfehler gilt für den Rest der Sitzung wieder WASM. */
+const NATIV={ok:false,geprueft:false,pruefLaeuft:false,libraw:'',grund:'nicht geprüft'};
+async function nativInit(){
+  if(!/^https?:$/.test(location.protocol)||!self.crossOriginIsolated){NATIV.grund='nur über start-tool.bat/serve.py';return}
+  try{const r=await (await fetch('api/raw/pruefen')).json();NATIV.ok=!!r.ok;NATIV.libraw=r.libraw||'';NATIV.grund=r.ok?'':(r.grund||'Server ohne rawpy')}
+  catch(e){NATIV.ok=false;NATIV.grund='serve.py zu alt oder nicht erreichbar'}
+}
+function nativAus(grund){if(NATIV.ok){NATIV.ok=false;NATIV.grund=grund;console.warn('RAW nativ aus:',grund)}}
+/* Der Server liest die Datei selbst aus dem RAW-Ordner (Feld „RAW-Ordner“ beim Vollexport); Name, Größe und Änderungszeit
+   müssen zur Datei im Browser passen. Ohne Ordner bleibt es bei WASM: Hochladen (21 MB je Datei) war im Test langsamer als
+   WASM selbst. Gibt null zurück, wenn kein Ordner angegeben ist oder die Datei dort fehlt (dann WASM für diese Datei). */
+function rawOrdner(){const el=document.getElementById('vollordner');return el?el.value.trim():''}
+async function rawNativ(file){
+  const ord=rawOrdner();if(!ord)return null;
+  const r=await fetch('api/raw/halb?'+new URLSearchParams({ordner:ord,name:file.name,groesse:file.size,zeit:file.lastModified}));
+  if(r.status===404)return null;
+  if(!r.ok)throw new Error((await r.json().catch(()=>({}))).fehler||('HTTP '+r.status));
+  const w=+r.headers.get('X-Breite'),h=+r.headers.get('X-Hoehe'),data=new Uint16Array(await r.arrayBuffer());
+  if(!(w>0&&h>0)||data.length!==w*h*3)throw new Error('Antwort unvollständig');
+  return {width:w,height:h,colors:3,data};
+}
+/* Mehrere RAW-Dateien gleichzeitig dekodieren: je Datei ein eigener LibRaw-Worker (bis zu 6 parallel).
+   Nativ (geprüft): alle Pixel-Anfragen sofort starten, der Server verteilt sie auf seine Prozesse. */
 async function decodeRawParallel(files,onDone){
   const K=Math.max(1,Math.min(files.length,6,(navigator.hardwareConcurrency||4)-1));
+  const natP=NATIV.ok&&NATIV.geprueft&&rawOrdner()?files.map(f=>rawNativ(f).catch(e=>({fehler:e}))):null;
   const libs=Array.from({length:K},()=>createLib()),out=new Array(files.length);let next=0,done=0;
   try{
     await Promise.all(libs.map(async L=>{
-      while(next<files.length){const n=next++;out[n]=await decodeRaw(files[n],L.call);done++;onDone&&onDone(done,files.length)}
+      while(next<files.length){const n=next++;out[n]=await decodeRaw(files[n],L.call,natP&&natP[n]);done++;onDone&&onDone(done,files.length)}
     }));
   }finally{libs.forEach(L=>L.close())}
   return out;
@@ -1572,11 +1598,25 @@ function normMul(a){
   return r.every(v=>v>0&&isFinite(v))?r:null;
 }
 function validM(M){return M&&M.length>=3&&M.every(r=>r.length>=3&&r.slice(0,3).every(isFinite))&&M.some(r=>r.slice(0,3).some(v=>Math.abs(v)>1e-6))}
-async function decodeRaw(file,call){
+async function decodeRaw(file,call,natP){
   const buf=new Uint8Array(await file.arrayBuffer());
+  /* Sitzungsprüfung nur an einer Datei; die übrigen Dateien derselben Runde nehmen solange WASM */
+  const pruef=!natP&&NATIV.ok&&!NATIV.geprueft&&!NATIV.pruefLaeuft&&!!rawOrdner();
+  if(pruef)NATIV.pruefLaeuft=true;
+  if(!natP&&NATIV.ok&&(pruef||NATIV.geprueft))natP=rawNativ(file).catch(e=>({fehler:e}));
   await call('open',buf,RAW_OPTS);
   const meta=await call('metadata',true);
-  const img=await call('imageData');
+  let img=null;
+  if(natP){const r=await natP;if(r&&r.fehler)nativAus('Server: '+r.fehler.message);else if(r&&NATIV.ok)img=r}
+  if(!img||pruef){
+    const wi=await call('imageData');
+    if(img){/* Sitzungsprüfung: nativ = WASM bitweise */
+      const a=img.data,b=wi&&wi.data;let gleich=!!b&&a.length===b.length&&img.width===wi.width&&img.height===wi.height;
+      if(gleich)for(let i=0;i<a.length;i++)if(a[i]!==b[i]){gleich=false;break}
+      if(gleich)NATIV.geprueft=true;else{nativAus('weicht von LibRaw-WASM ab');img=wi}
+    }else img=wi;
+  }
+  if(pruef)NATIV.pruefLaeuft=false;
   if(!img||!img.data||!img.width)throw new Error('Das Format dieser RAW-Datei lässt sich im Browser nicht dekodieren. Exportiere sie als lineares 16-Bit-TIFF (z. B. RawTherapee, Profil „linear“).');
   if(img.colors!==3)throw new Error('Unerwartete Kanalzahl im RAW.');
   const cd=meta.color_data||{};
@@ -3466,7 +3506,7 @@ function updateInfo(){
   set('size',S.W?`${S.W}×${S.H} px${S.srcW&&S.srcW!==S.W?` (Quelle ${S.srcW}×${S.srcH})`:''}`:'–');
   set('dev',gpuUse()?`GPU · ${GPU.name}`:`CPU · ${poolSize()} Threads${GPU.err?' (GPU: '+GPU.err+')':''}`);
   set('time',S.lastMs?`${S.lastMs} ms (${S.lastDev||'CPU'})`:'–');set('tone',S.toneMs?`${S.toneMs} ms`:'–');
-  set('load',S.decodeMs?`RAW ${S.decodeMs} ms${S.alignMs?` · Verschieben ${S.alignMs} ms`:''}`:(S.alignMs?`Verschieben ${S.alignMs} ms`:'–')+(S.hotN?` · ${S.hotN} Hot-Pixel`:''));
+  set('load',S.decodeMs?`RAW ${S.decodeMs} ms${NATIV.ok&&NATIV.geprueft?' (nativ)':''}${S.alignMs?` · Verschieben ${S.alignMs} ms`:''}`:(S.alignMs?`Verschieben ${S.alignMs} ms`:'–')+(S.hotN?` · ${S.hotN} Hot-Pixel`:''));
   const mi=S.moonInfo;set('moon',mi?mi.pos:'–');set('limb',mi?mi.how:'–');set('ell',mi?mi.ell:'–');
   const used=S.series.filter(x=>x.use&&x.res).length;
   set('ser',ns>1?(S.useSeries?`${1+used} von ${ns} kombiniert (${COMBN[S.combMode]||'Mittelwert'})`:`${ns} Serien, nicht kombiniert`):'–');
@@ -4097,6 +4137,7 @@ $('#farbveinh').addEventListener('change',e=>{S.p.farbvEinheitlich=e.target.chec
   status(`Farbversatz ${e.target.checked?'der bearbeiteten Serie für alle Serien':'je Serie messen'}: wirkt beim nächsten „Serien berechnen“.`,false);histWhenIdle('Farbversatz einheitlich: '+(e.target.checked?'an':'aus'))});
 $('#usegpu').addEventListener('change',e=>{GPU.want=e.target.checked;gpuBadge();request('merge',1)});
 gpuInit().then(()=>{gpuBadge();updateInfo();if(gpuUse()&&S.frames.length)request('merge',1)});
+nativInit().then(updateInfo);
 $('#clickmoon').addEventListener('click',()=>{S.pick=!S.pick;ov.classList.toggle('pick',S.pick);$('#clickmoon').textContent=S.pick?'Jetzt ins Bild klicken':'Mitte anklicken';drawOverlay()});
 ov.addEventListener('click',async e=>{
   if(!S.pick)return;const rc=ov.getBoundingClientRect(),x=(e.clientX-rc.left)/rc.width*S.W,y=(e.clientY-rc.top)/rc.height*S.H;
@@ -4191,7 +4232,7 @@ function infoJSON(kind){
   const o=paramsJSON(),rows={};
   document.querySelectorAll('#info dt').forEach(dt=>{rows[dt.textContent]=dt.nextElementSibling.textContent});
   o.export={art:kind||'JSON',zeitpunkt:new Date().toString()};
-  o.info={feld:rows,rechner:{gpu:gpuUse(),gpuName:GPU.name||null,gpuHinweis:GPU.err||null,threads:navigator.hardwareConcurrency||null,workerPool:poolSize(),speicherGB:navigator.deviceMemory||null,browser:navigator.userAgent},
+  o.info={feld:rows,rechner:{gpu:gpuUse(),gpuName:GPU.name||null,gpuHinweis:GPU.err||null,threads:navigator.hardwareConcurrency||null,workerPool:poolSize(),rawNativ:NATIV.ok&&NATIV.geprueft?('rawpy/LibRaw '+NATIV.libraw):(NATIV.grund||null),speicherGB:navigator.deviceMemory||null,browser:navigator.userAgent},
     hotPixel:S.hotN||0,zeitenMs:{rawDekodieren:S.decodeMs||null,verschieben:S.alignMs||null,fusion:S.lastMs||null,koronaFilter:S.p.filterArt!=='aus'?S.filterMs||null:null,fusionAuf:S.lastDev||null,entwicklung:S.toneMs||null},meldung:$('#status').textContent};
   o.historie={aktuell:H.i,schritte:H.list.map((e,i)=>({nr:i,schritt:e.label,zeit:e.t.toLocaleTimeString('de-DE')}))};
   o.ansicht={schwarzeMondscheibe:$('#black').checked,abplattungErlaubt:$('#ellipse').checked,serienKombiniert:S.useSeries,serienModus:S.combMode};
