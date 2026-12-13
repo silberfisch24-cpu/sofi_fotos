@@ -3,6 +3,7 @@
 // RAWORDNER: eine Serie CR3 (z. B. IMG_9380–9386). Lädt sie bei RAW halber Größe und vergleicht im selben Seitenzustand
 // die alten Funktionen (unten als Text, Stand v2.33) mit den neuen: moonCandidates (mit Startpunkt und Rasterstart,
 // alle Bilder × Schwellen) und chromaWarp (alle Bilder, mit/ohne Querfarbfehler, mit Farbversatz). Dazu die Laufzeiten.
+// Ab v2.35 zusätzlich: Bildvorbereitung (Hot-Pixel, Verkleinern, Vignettierung) und chromaWarp im Worker-Pool gegen den Hauptthread.
 const {chromium}=require('playwright');const fs=require('fs'),path=require('path');
 const DIR=process.argv[2],URL_=process.argv[3]||'http://127.0.0.1:8765/finsternis-fusion.html';
 const files=fs.readdirSync(DIR).filter(f=>/\.(cr3|cr2|nef|arw|dng)$/i.test(f)).sort().slice(0,7).map(f=>path.join(DIR,f));
@@ -85,6 +86,22 @@ window.chromaWarpAlt=function(cam,L,disp,useTca){
     out.lens=!!L;
     return out;
   });
+  /* Worker-Pool (v2.35): Bildvorbereitung und chromaWarp im Pool gegen den Hauptthread, bitweise */
+  const r2=await pg.evaluate(async()=>{
+    const out={ms:{}},eq=(a,b)=>{if(a.length!==b.length)return false;const ua=new Uint8Array(a.buffer,a.byteOffset,a.byteLength),ub=new Uint8Array(b.buffer,b.byteOffset,b.byteLength);for(let i=0;i<ua.length;i++)if(ua[i]!==ub[i])return false;return true};
+    const files=__S.series[__S.cur].files,hot0=__S.hotN;
+    let t=performance.now();const P=await withMaybeLib(files,call=>decodeFiles(files,call,false));out.ms.prepPool=performance.now()-t;const hotP=__S.hotN;
+    const orig=window.poolInit;window.poolInit=()=>false;
+    t=performance.now();let M;try{M=await withMaybeLib(files,call=>decodeFiles(files,call,false))}finally{window.poolInit=orig}out.ms.prepHaupt=performance.now()-t;
+    out.prep=P.every((f,i)=>eq(f.cam,M[i].cam)&&eq(f.clip,M[i].clip)&&eq(f.mx,M[i].mx));out.hot=[hotP,__S.hotN,hot0];
+    const L=__S.lens,disp=__S.farbv||{angewandt:true,Rv:[0.37,-0.21],Bv:[-0.44,0.18]};
+    t=performance.now();const W=await Promise.all(P.map((f,i)=>poolRun({op:'chroma',id:i,W:__S.W,H:__S.H,L,disp,tca:true,cam:f.cam.slice()},[]).then(r=>r.cam)));out.ms.chromaPool=performance.now()-t;
+    t=performance.now();out.chroma=P.every((f,i)=>{const c=f.cam.slice();chromaWarp(c,L,disp,true);return eq(c,W[i])});out.ms.chromaHaupt=performance.now()-t;
+    out.pool=poolSize();return out;
+  });
+  console.log(`Pool ${r2.pool} Worker: Vorbereitung gleich ${r2.prep}, Hot-Pixel ${r2.hot[0]}/${r2.hot[1]} (Laden ${r2.hot[2]}), chromaWarp gleich ${r2.chroma}`);
+  if(!r2.prep)fail.push('Vorbereitung Pool ≠ Hauptthread');if(r2.hot[0]!==r2.hot[1]||r2.hot[0]!==r2.hot[2])fail.push('Hot-Pixel-Zahl');if(!r2.chroma)fail.push('chromaWarp Pool ≠ Hauptthread');
+  for(const k in r2.ms)console.log(`${k}: ${(r2.ms[k]/1000).toFixed(2)} s`);
   console.log(`${r.W}×${r.H}, Objektiv-Daten ${r.lens}`);
   r.mond.forEach((m,i)=>{console.log(`Mondsuche Start ${['in der Scheibe','daneben','Raster'][i]}: ${m.n} Kandidaten, gleich ${m.gleich}`);if(!m.gleich)fail.push('moonCandidates '+i)});
   r.chroma.forEach((ok,i)=>{console.log(`chromaWarp Fall ${i+1}: gleich ${ok}`);if(!ok)fail.push('chromaWarp '+(i+1))});
