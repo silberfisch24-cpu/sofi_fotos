@@ -140,6 +140,11 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
   RAW-Ordner eingetragen ist; der Server liest die Dateien selbst (Name, Größe, Änderungszeit müssen passen), Metadaten
   weiter aus LibRaw-WASM. Die erste Datei je Sitzung wird mit WASM bitweise verglichen, bei Abweichung gilt WASM.
   Ohne rawpy, ohne Ordner oder per Doppelklick geöffnet: wie bisher WASM. tool_tempo.js vergleicht alle Dateien.
+- Tempo Schritt D (v2.37, bitgleich): Fusion (auch Mittelwert/Median mit > 8 Serien) und Kappa-Sigma rechnen zeilenweise im
+  Worker-Pool; ausgerichtete Bilder und Serienergebnisse liegen dafür in SharedArrayBuffer. Kastenmittel der σ-Karte zeilen-
+  bzw. spaltenweise in derselben Summenreihenfolge. Test `node tests/tool_fusion_pool.js ORDNER` (3 Testserien aus
+  `serien_testbilder.py --gleich` oder CR3): Pool gegen Hauptthread bitweise, je Modus. Sicherheit serve.py:
+  `python tests/serve_sicherheit.py`.
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 
