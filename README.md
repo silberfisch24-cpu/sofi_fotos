@@ -106,6 +106,9 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
   (Mittelwert-Prüfsumme gleich v2.21/v2.22, κ 100 = Mittelwert, eingefügter Ausreißer entfernt, GPU-Pfad aus).
 - Leistung messen (v2.24): `python scripts/leistung.py --selbsttest [Ordner]` (Messmodul) und
   `node tests/tool_v224.js ORDNER` (Testbilder `--gleich`; Prüfsumme unverändert, ergebnis/leistung/<Zeit>/ geschrieben).
+- Serien-Registrierung (v2.25): `node tests/tool_v225.js` (synthetische Korona mit 2 % und 5 % Rauschen,
+  Drehung 0°/0,15°/0,6°; die Log-Bilder werden vor der Suche mit σ 1 Arbeitspixel geglättet wie im Skript, das behebt
+  Nebenminima der Drehung, z. B. −0,145° statt ≈ 0° bei Serie 5 und 7 im 18-Serien-Lauf).
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 
