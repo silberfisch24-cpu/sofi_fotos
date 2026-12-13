@@ -1478,7 +1478,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.32';
+const VERSION='2.33';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -2975,7 +2975,7 @@ function strukturKarte(hd){
 }
 /* ln-Faktor m·(a·S − h) für die aktuelle Stärke/Luft (außerhalb der Maske 0) */
 function strukturLF(C){
-  const a=clamp(S.p.strukturA,0,2),hh=clamp(S.p.strukturLuft,0,0.6),n=C.m.length,lf=new Float32Array(n);
+  const a=clamp(S.p.strukturA,0,2),hh=clamp(S.p.strukturLuft,0,1.2),n=C.m.length,lf=new Float32Array(n);
   for(let j=0;j<n;j++){const v=C.m[j];if(v>0)lf[j]=v*(a*C.S[j]-hh)}
   return lf;
 }
@@ -3791,16 +3791,30 @@ async function gpuTone(hd){
    gerade messbar ändert: Geometrie 0,01 px (bilineare/bikubische Abtastung ist subpixel-stetig), Helligkeit 0,01 EV
    (0,7 % ≈ 1 Stufe im 8-Bit-Mittelton), Schwellen 0,01 % des Weißpunkts (≈ 6 von 65535 Rohwerten), Zonenränder
    0,005 R (≈ 0,4 px bei R = 86 px), Faktoren 0,01, Schwarzpunkt 0,0005 (≈ 0,25 Stufen 8 Bit, ≈ 64 Stufen 16 Bit).
-   Anzeige = o + m · Wert (z. B. Anteil → %), Standard o = 0, m = 1. log: Schieber logarithmisch. */
+   Anzeige = o + m · Wert (z. B. Anteil → %), Standard o = 0, m = 1. log: Schieber logarithmisch.
+   Bereiche (v2.33): so gewählt, dass Christians Werte vom 13.12.2026 etwa im mittleren Drittel liegen, Grenzen physikalisch
+   begründet: lo 0,01 % ≈ 1,6 DN von 16383 (Leserauschen), > 1 % verwirft kurze Belichtungen zu früh (log., Wert 0,1 %);
+   hi < 80 % (Blende ab 65 %) wirft gute Daten weg; d0 ≤ 0,09 R / d1 ≤ 0,4 R: Zone A nur am Rand, die Mittelung beginnt
+   in der inneren Korona; bp > 0,15 schwärzt fast das ganze Bild (0,07 ≈ 37 %); FNRGF-Ordnung ≤ 28: 2K + 1 = 57 Koeffizienten
+   ≤ 90 % von 64 Sektoren (ab dort alle Ordnungen eingeblendet); Prot.-Luft ≤ 1,2 (≈ 1,7 EV, mehr als der Strukturhub).
+   Werte außerhalb aus älteren JSON werden beim Laden übernommen und gemeldet (außer grenze: dort begrenzt wie die Rechnung). */
 const SPECS={
  align:[{k:'search',l:'Suchradius',min:4,max:80,fs:1,u:'px'}],
  moon:[{k:'cx',l:'Mitte x',min:0,max:1000,fs:0.01,geo:1,u:'px'},{k:'cy',l:'Mitte y',min:0,max:1000,fs:0.01,geo:1,u:'px'},{k:'r',l:'Radius',min:10,max:500,fs:0.01,geo:1,u:'px'},{k:'q',l:'Abplattung',min:0.95,max:1,fs:0.01,o:100,m:-100,geo:1,u:'%'},{k:'phi',l:'Achswinkel',min:-90,max:90,fs:0.1,geo:1,u:'°'},
    {k:'sdx',l:'Sonnenmitte Δx',min:-30,max:30,fs:0.01,sun:'dx',u:'px',tone:1},{k:'sdy',l:'Sonnenmitte Δy',min:-30,max:30,fs:0.01,sun:'dy',u:'px',tone:1}],
- filter:[{k:'filterStaerke',l:'Filter-Stärke',min:0,max:1,fs:0.01,filt:1},{k:'filterOrdnung',l:'FNRGF-Ordnung',min:1,max:16,fs:1,filt:1},{k:'filterDetail',l:'Hochpass-Detail',min:0.5,max:4,fs:0.01,filt:1}],
- merge:[{k:'lo',l:'Schwarzschwelle',min:0.001,max:0.03,fs:0.01,m:100,u:'%'},{k:'hi',l:'Sättigungsgrenze',min:0.6,max:1,fs:0.01,m:100,u:'%'},{k:'k',l:'Gewicht lang',min:0,max:2,fs:0.01},{k:'d0',l:'Übergang ab',min:0,max:1.5,fs:0.005,u:'R'},{k:'d1',l:'Übergang bis',min:0.02,max:2,fs:0.005,u:'R'},{k:'serienKappa',l:'Kappa (Serien)',min:2,max:5,fs:0.1,u:'σ'}],
- tone:[{k:'ev',l:'Belichtung',min:-20,max:10,fs:0.01,u:'EV',tone:1},{k:'himmel',l:'Himmel abziehen',min:0,max:1.5,fs:0.01,tone:1},{k:'alpha',l:'Radialausgleich',min:0,max:1.5,fs:0.01,tone:1},{k:'ks',l:'Kompression',min:0.1,max:1000,fs:0.1,log:1,tone:1},{k:'gam',l:'Gamma',min:0.3,max:1.5,fs:0.01,tone:1},{k:'bp',l:'Schwarzpunkt',min:0,max:0.2,fs:0.0005,tone:1},{k:'sat',l:'Farbsättigung',min:0,max:2.5,fs:0.01,tone:1},{k:'knieK',l:'Knie ab',min:0.8,max:0.98,fs:0.01,tone:1,grenze:1},{k:'knieW',l:'Knie Weißpunkt',min:4,max:30,fs:0.1,tone:1,grenze:1},{k:'strukturA',l:'Prot.-Struktur',min:0,max:2,fs:0.01,tone:1,grenze:1},{k:'strukturLuft',l:'Prot.-Luft',min:0,max:0.6,fs:0.01,tone:1,grenze:1}]
+ filter:[{k:'filterStaerke',l:'Filter-Stärke',min:0,max:1,fs:0.01,filt:1},{k:'filterOrdnung',l:'FNRGF-Ordnung',min:1,max:28,fs:1,filt:1},{k:'filterDetail',l:'Hochpass-Detail',min:0.5,max:4,fs:0.01,filt:1}],
+ merge:[{k:'lo',l:'Schwarzschwelle',min:0.0001,max:0.01,fs:0.01,m:100,u:'%',log:1,raster:0.0001},{k:'hi',l:'Sättigungsgrenze',min:0.8,max:1,fs:0.01,m:100,u:'%'},{k:'k',l:'Gewicht lang',min:0,max:2,fs:0.01},{k:'d0',l:'Übergang ab',min:0,max:0.09,fs:0.001,u:'R'},{k:'d1',l:'Übergang bis',min:0.02,max:0.4,fs:0.001,u:'R'},{k:'serienKappa',l:'Kappa (Serien)',min:2,max:5,fs:0.1,u:'σ'}],
+ tone:[{k:'ev',l:'Belichtung',min:-20,max:10,fs:0.01,u:'EV',tone:1},{k:'himmel',l:'Himmel abziehen',min:0,max:1.5,fs:0.01,tone:1},{k:'alpha',l:'Radialausgleich',min:0,max:1.5,fs:0.01,tone:1},{k:'ks',l:'Kompression',min:0.1,max:1000,fs:0.1,log:1,tone:1},{k:'gam',l:'Gamma',min:0.3,max:1.5,fs:0.01,tone:1},{k:'bp',l:'Schwarzpunkt',min:0,max:0.15,fs:0.0005,tone:1},{k:'sat',l:'Farbsättigung',min:0,max:2.5,fs:0.01,tone:1},{k:'knieK',l:'Knie ab',min:0.8,max:0.98,fs:0.01,tone:1,grenze:1},{k:'knieW',l:'Knie Weißpunkt',min:4,max:30,fs:0.1,tone:1,grenze:1},{k:'strukturA',l:'Prot.-Struktur',min:0,max:2,fs:0.01,tone:1,grenze:1},{k:'strukturLuft',l:'Prot.-Luft',min:0,max:1.2,fs:0.01,tone:1,grenze:1}]
 };
 const sliders={};
+/* Zonenübergang: beim Einstellen bleibt d1 ≥ d0 + 0,005 R. Bei d1 ≤ d0 wäre der Übergang eine harte Stufe bei d0
+   (sstep liefert innen 0, außen 1). Aus JSON geladene Werte bleiben unverändert (applyJSON meldet nur). */
+const ZONE_MIN=0.005;
+function zoneGrenze(k,v){
+  if(k==='d0'&&v>S.p.d1-ZONE_MIN)return Math.max(0,+(S.p.d1-ZONE_MIN).toFixed(6));
+  if(k==='d1'&&v<S.p.d0+ZONE_MIN)return +(S.p.d0+ZONE_MIN).toFixed(6);
+  return v;
+}
 function buildSliders(){
   for(const grp of Object.keys(SPECS)){
     const host=$('#sl-'+grp);host.innerHTML='';
@@ -3815,7 +3829,7 @@ function buildSliders(){
       inp.min=toS(sp.min);inp.max=toS(sp.max);
       sliders[sp.k]={inp,out:num,sp,toS,fromS};
       const get=()=>sp.sun?S.sun[sp.sun]:sp.geo?S.moon[sp.k]:S.p[sp.k];
-      const set=v=>{if(sp.sun)S.sun[sp.sun]=v;else if(sp.geo){S.moon[sp.k]=v;S.moon.ok=true}else S.p[sp.k]=v};
+      const set=v=>{if(sp.sun)S.sun[sp.sun]=v;else if(sp.geo){S.moon[sp.k]=v;S.moon.ok=true}else S.p[sp.k]=zoneGrenze(sp.k,v)};
       const show=()=>{num.value=(o+m*get()).toFixed(dec)};
       sliders[sp.k].sync=()=>{inp.value=toS(get());show()};
       const changed=final=>{show();
@@ -3824,7 +3838,9 @@ function buildSliders(){
         else if(sp.tone)request('tone',1);
         else if(grp==='align'){}
         else request('merge',final?1:2)};
-      const upd=final=>{set(fromS(inp.value));changed(final)};
+      /* Log-Schieber mit Raster (lo): Wert auf die Schrittweite runden, damit Zahlenfeld und gespeicherter Wert gleich sind */
+      const ras=v=>sp.raster?+clamp(Math.round(v/sp.raster)*sp.raster,sp.min,sp.max).toFixed(dec+2):v;
+      const upd=final=>{const v=ras(fromS(inp.value));set(v);if(get()!==v)inp.value=toS(get());changed(final)};
       if(!sp.geo){const def=get();const lb=wrapEl.querySelector('label');lb.title='Doppelklick: Standardwert';lb.addEventListener('dblclick',()=>{inp.value=toS(def);upd(true);histPush(sp.l+' zurückgesetzt')})}
       inp.addEventListener('input',()=>upd(false));
       inp.addEventListener('change',()=>upd(true));
@@ -3850,12 +3866,12 @@ const HELPP={
  knieK:['Lichter-Knie (Schalter „Lichter-Knie“): Einsatzpunkt im hellsten Kanal, darunter bleibt alles unverändert.','Darüber werden die drei Kanäle gemeinsam gestaucht (Farbton bleibt), bis zum Weißpunkt. 0,9 = Korona praktisch unverändert; kleiner = mehr Raum für Protuberanzen, hellt aber den hellen Koronarand etwas ab. Standard in neuen Sitzungen: an; ältere JSON: aus.'],
  knieW:['Lichter-Knie: Wert des hellsten Kanals (fortgesetzte Tonkurve), der genau Weiß wird.','Fest, nicht das Bildmaximum: Vorschau = Export. Protuberanzen erreichen bei ks 7, γ 0,65, Sättigung 1,2 ≈ 7–13; darüber wird farbtonerhaltend begrenzt. Im PNG (8 Bit) liegen 0,9–1 auf ≈ 25 Stufen (Bänder möglich), zur Weiterbearbeitung TIFF 16 nehmen.'],
  strukturA:['Protuberanzen-Struktur (Schalter „Prot.-Struktur“): Stärke der Innenstruktur der Protuberanzen, nur Helligkeit, Farbton bleibt. Wirkt nur mit „Lichter-Knie“.','Wirkt in der roten Maske (R/G > 3,25 bis 1,5 R), um 0,014 R verkleinert und weich ausgeblendet, nach dem Lichter-Knie. 1 = Rohstruktur (≈ 0,6 EV sichtbar), > 1,5 fleckig. Um den Kern bleibt ein heller Rand von ≈ 0,014 R (gewollt: dort entstünde sonst ein dunkler Umriss). Kleine Protuberanzen (schmaler als ≈ 0,03 R) bekommen nur das Knie. σ = 0,007 R: in 1400 px unter 1 Arbeitspixel, aussagekräftig erst ab RAW halbe Größe. Standard in neuen Sitzungen: an; ältere JSON: aus.'],
- strukturLuft:['Protuberanzen-Struktur: Luft, dunkelt den Kern um diesen Wert (ln) ab.','Ohne Luft liegt die Protuberanz nach dem Knie am Weiß und die Struktur könnte nur abdunkeln. 0,3–0,5 typisch, 0 = keine Abdunklung.'],
+ strukturLuft:['Protuberanzen-Struktur: Luft, dunkelt den Kern um diesen Wert (ln) ab.','Ohne Luft liegt die Protuberanz nach dem Knie am Weiß und die Struktur könnte nur abdunkeln. 0,3–0,8 typisch, 0 = keine Abdunklung, bis 1,2 (≈ 1,7 EV).'],
  sat:['Farbsättigung.','1 = gemessene Farbe, 0 = grau. Korona ist fast weiß, Protuberanzen rot.'],
  filterStaerke:['Anteil des Korona-Filters.','0 = aus, 1 = voll. NRGF/FNRGF wirken stark, 0,2–0,5 oft natürlicher.'],
- filterOrdnung:['FNRGF: höchste Fourier-Ordnung der Winkelabhängigkeit.','Größer = feinere Strahlen angepasst und hervorgehoben, aber mehr Rauschen. 6–10 typisch.'],
+ filterOrdnung:['FNRGF: höchste Fourier-Ordnung der Winkelabhängigkeit.','Größer = feinere Strahlen angepasst und hervorgehoben, aber mehr Rauschen und längere Rechenzeit (28 statt 16 ≈ 1,6×). 6–16 typisch, bis 28 (64 Sektoren je Ring). In Ringen am Bildrand mit wenigen gültigen Sektoren werden die höheren Ordnungen automatisch ausgeblendet.'],
  filterDetail:['Hochpass: Verstärkung der feinen Bänder (σ = 0,015–0,25 R).','1 = unverändert, 2 = doppelt. Mehr hebt Rauschen in der inneren Korona.'],
- lo:['Schwarzschwelle: Pixel eines Bildes darunter zählen kaum (Rauschen).','Höher = kurze Belichtungen tragen außen weniger bei. 0,2–1 % typisch.'],
+ lo:['Schwarzschwelle: Pixel eines Bildes darunter zählen kaum (Rauschen).','Höher = kurze Belichtungen tragen außen weniger bei. 0,05–0,5 % typisch; Schieber logarithmisch, 0,01 % ≈ Leserauschen.'],
  hi:['Sättigungsgrenze, gemessen am größten Rohkanal.','Darüber zählt ein Bild nicht mehr (Weichblende 15 Prozentpunkte darunter). 90–95 %; zu hoch = Farbsäume an hellen Rändern.'],
  k:['Gewicht langer Belichtungen ∝ (t/t_max)^k.','1 = optimal bei Photonenrauschen. 0 = alle gleich (mehr Rauschen), 2 = lange stärker.'],
  d0:['Beginn des Übergangs Zone A → B, Abstand vom Mondrand in R.','Innerhalb nur A-Bilder (scharfer Rand, Protuberanzen). Wirkt nur, wenn A und B verschieden sind.'],
@@ -4144,6 +4160,7 @@ function applyJSON(j,name){
     if(sp.geo||sp.sun||!(sp.k in p))continue;const v=S.p[sp.k];
     if(typeof v==='number'&&(v<sp.min||v>sp.max)){if(sp.grenze){S.p[sp.k]=clamp(v,sp.min,sp.max);notes.push(`${sp.l} ${v} außerhalb ${sp.min}–${sp.max}, auf ${S.p[sp.k]} begrenzt`)}else notes.push(`${sp.l} ${v} außerhalb ${sp.min}–${sp.max}, übernommen`)}
   }
+  if(typeof S.p.d0==='number'&&typeof S.p.d1==='number'&&S.p.d1<S.p.d0+ZONE_MIN)notes.push(`Übergang bis ${S.p.d1} ≤ ab ${S.p.d0} + ${ZONE_MIN}: harter Übergang bei ${S.p.d0} R, übernommen`);
   const an=j.ansicht||{};if('schwarzeMondscheibe' in an)$('#black').checked=!!an.schwarzeMondscheibe;if('abplattungErlaubt' in an)$('#ellipse').checked=!!an.abplattungErlaubt;
   S.json=j;j.__name=name;/* bleibt gemerkt: gilt auch für danach geladene Bilder (pipeline) */
   if(S.series.length>1&&Array.isArray(j.serien))S.series.forEach(s=>{const x=j.serien.find(q=>q.name===s.name);if(x)s.use=x.verwendet!==false});

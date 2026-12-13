@@ -36,8 +36,8 @@ def check(name, ok, info):
 # ---------------------------------------------------------------- 1. Parameter
 meld = []
 check('JSON ohne „struktur“ = aus', PS.struktur_parameter({}, meld.append)[0] is False, str(PS.struktur_parameter({})))
-an, a, h = PS.struktur_parameter({'struktur': True, 'strukturA': 3, 'strukturLuft': 1}, meld.append)
-check('Stärke/Luft begrenzt und gemeldet', an and a == 2 and h == 0.6 and meld and 'begrenzt' in meld[-1], f'{a}, {h}, {meld[-1:]}')
+an, a, h = PS.struktur_parameter({'struktur': True, 'strukturA': 3, 'strukturLuft': 1.5}, meld.append)
+check('Stärke/Luft begrenzt und gemeldet', an and a == 2 and h == 1.2 and meld and 'begrenzt' in meld[-1], f'{a}, {h}, {meld[-1:]}')
 
 
 # ---------------------------------------------------------------- 2. aus = main
