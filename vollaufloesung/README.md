@@ -178,6 +178,18 @@ Filter 3–4× dunkler gemessen wird; der Hintergrund wird nicht von selbst schw
 an), schwarz über den Schwarzpunkt. Der Außenbereich hängt bei aktivem Filter von der Auflösung ab (s(r) ist dort
 überwiegend Rauschen), die Tool-Vorschau zeigt außen also nicht genau das Ergebnis in voller Auflösung.
 
+Lichter-Knie (ab 1.11 / Tool 2.25, im Tool „Lichter-Knie“ mit „Knie ab“ und „Knie Weißpunkt“, JSON `knie`, `knieK`,
+`knieW`). **Standard in neuen Tool-Sitzungen: an; ältere JSON ohne den Schlüssel: aus** (gleiches Bild wie beim damaligen
+Export; das Skript nimmt ohne Schlüssel ebenfalls aus). Ohne Knie endet die Tonkurve bei Y = 1: Protuberanzen
+(bei Christians Look nach Verstärkung Y bis ≈ 13) sind darüber flach weiß, Rot wird einzeln abgeschnitten (flach pink,
+heller Saum). Mit Knie wird die Kurve über Y = 1 fortgesetzt (über der LUT, Y > 8, direkt gerechnet) und danach der
+hellste Kanal m oberhalb k mit f(m) = k + (m − k)/(1 + (m − k)/c), c = (1 − k)(W − k)/(W − 1), gestaucht; alle drei Kanäle
+× f(m)/m, Farbton und Sättigung bleiben. f(k) = k, f'(k) = 1, f(W) = 1, streng monoton; W ist fest (nicht das
+Bildmaximum), Vorschau = Export. Unter k (0,9) bleibt alles pixelgleich; bei Christians Look ändert das Knie außerhalb
+der Protuberanzen nur einen schmalen Saum am Mondrand (1,00–1,06 R), wo heute geclippte rote Chromosphäre sichtbar wird.
+Die Protuberanz liegt danach in den obersten Stufen (0,999…1): rot statt pink, aber noch ohne sichtbare Innenstruktur.
+Im PNG (8 Bit) liegen 0,9…1 auf ≈ 25 Stufen (Bänder möglich); zur Weiterbearbeitung TIFF 16. Protokoll: `knie`.
+
 | Filter | Rechnung | Einstellungen |
 |--------|----------|---------------|
 | NRGF (Morgan, Habbal & Woo 2006) | je Ring (Breite R/100) Mittel m(r) und Streuung s(r) von L; L_f = m̄ + s̄·(L − m)/s, m̄ = m(1,25 R), s̄ = Median s(r) | Stärke (Mischung mit dem Original) |
@@ -257,6 +269,7 @@ Pixel dadurch von 27 841 auf 36 868.
 | Test | Aufruf | Ergebnis |
 |------|--------|----------|
 | rawpy-Pipeline linear, Weißpunkt | `python tests/rawpy_linear_check.py IMG_9380.CR3` | 90D: Abweichung ≤ 1 Digit (voll), ≤ 1,5 Digit (halb), Achsenabschnitt ≤ 1 Digit; alle 17544 gesättigten Rohpixel als Clip markiert |
+| Lichter-Knie | `python tests/knie_test.py [Ordner von tests/tool_knie.js]` | Formel f(k)=k, f'(k)=1, f(W)=1, monoton (20 Paare k, W); Knie aus = kerne.tone aus main pixelgleich; an: unter k unverändert, Farbton ≤ 2·10⁻³ ln, Struktur über Y = 1 und Y = 8 (Rangkorrelation ≥ 0,98); Tool = Skript an/aus ≤ 1 Stufe von 65535 |
 | Kappa-Sigma | `python tests/kappa_test.py` | Mittelwert unverändert; Kappa-Sigma = Mittelwert bei 2 Serien und bei κ 100; 18 Serien: Rauschen ×1,007 (Median ×1,20); Ausreißer 30 σ entfernt; Himmelsversatz 3 σ einer Serie: 0,3 % verworfen |
 | Synthetische Regression | `python tests/regression_synthetik.py [Arbeitsordner]` | 3 Serien, Drehung 0/0,6/1,2°, Streulicht in Serie 3; Versätze ≤ 0,18 px, Mond ≤ 0,04 px, Belichtung ≤ 0,7 %, Registrierung ≤ 0,21 px, Serie 3 ausgelassen |
 | Korona-Filter | `python tests/korona_vergleich.py [Ordner von tests/tool_korona.js]` | NRGF macht ein radiales Profil flach (Ringmittel ±0,001), FNRGF entfernt cos 2θ (0,50 → 0,005), Hochpass gleicht Strahlkontraste an (8,8 → 3,2); Tool = Skript bei gleicher Eingabe: \|ln(Tool/Skript)\| ≤ 2·10⁻⁶; mit Himmel vor dem Filter (FNRGF) Himmel, σ, ε ≤ 10⁻³ relativ, Ergebnis 99 % ≤ 10⁻⁶ |

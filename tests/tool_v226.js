@@ -1,9 +1,10 @@
-// Test für Tool v2.25: Serien-Registrierung auf geglätteten Log-Bildern (REG.SIG = 1 Arbeitspixel).
-// Aufruf:  python scripts/serve.py --kein-browser &   dann   NODE_PATH=$(npm root -g) node tests/tool_v225.js [URL]
+// Test für Tool v2.26: Serien-Registrierung auf geglätteten Log-Bildern (REG.SIG = 1 Arbeitspixel).
+// Aufruf:  python scripts/serve.py --kein-browser &   dann   NODE_PATH=$(npm root -g) node tests/tool_v226.js [URL]
 // Synthetische Korona (r^-4,5 mit 39 Winkelharmonischen und Radialwellen) auf Arbeitsauflösung 800×600, zweite
 // Serie analytisch gedreht/verschoben, multiplikatives Rauschen 2 % bzw. 5 % (echte Fusion 9380 auf Arbeitsauflösung:
 // 0,7–1,9 % bei 1,25–2,5 R). Ohne Glättung (σ 0, Stand bis v2.24) findet die Kostenfunktion wegen der bilinearen
 // Interpolation Nebenminima (Drehung bis ±0,19° daneben); mit σ 1 muss die Drehung bei 2 % Rauschen auf ±0,03° stimmen.
+// Letzter Fall: Versatz neben dem Suchraster und Mondhinweis 4 px daneben (Mondmaske der Serie verschoben).
 const {chromium}=require('playwright');
 const URL_=process.argv[2]||'http://127.0.0.1:8765/finsternis-fusion.html';
 (async()=>{
@@ -23,9 +24,9 @@ const URL_=process.argv[2]||'http://127.0.0.1:8765/finsternis-fusion.html';
     const out=[];
     for(const noise of [0.02,0.05]){
       const ref=mk(0,0,0,noise);
-      for(const [th,tx,ty] of [[0,2,2],[0,2.5,1.5],[0.15,2,2],[0.6,17,12]]){
-        const mov=mk(th,tx,ty,noise),row={noise,th,tx,ty};
-        for(const sig of [0,1]){REG.SIG=sig;const r=registerSeries(ref,{cx,cy,r:R},mov,{cx:cx+tx,cy:cy+ty,r:R});
+      for(const [th,tx,ty,mh] of [[0,2,2,0],[0,2.5,1.5,0],[0.15,2,2,0],[0.6,17,12,0],[0.1,3.3,-1.7,4]]){
+        const mov=mk(th,tx,ty,noise),row={noise,th,tx,ty,mh};
+        for(const sig of [0,1]){REG.SIG=sig;const r=registerSeries(ref,{cx,cy,r:R},mov,{cx:cx+tx+mh,cy:cy+ty,r:R});
           row['s'+sig]={th:r.th*180/Math.PI,tx:r.tx,ty:r.ty}}
         out.push(row);
       }
@@ -36,7 +37,7 @@ const URL_=process.argv[2]||'http://127.0.0.1:8765/finsternis-fusion.html';
   for(const r of res.out){
     const f=s=>`${s.th.toFixed(4)}° (${s.tx.toFixed(3)}, ${s.ty.toFixed(3)})`;
     const e=Math.abs(r.s1.th-r.th),et=Math.hypot(r.s1.tx-r.tx,r.s1.ty-r.ty);
-    console.log(`Rauschen ${r.noise*100} %, wahr ${r.th}° (${r.tx}, ${r.ty}): σ0 ${f(r.s0)} | σ1 ${f(r.s1)}  Fehler σ1 ${e.toFixed(4)}°, ${et.toFixed(3)} px`);
+    console.log(`Rauschen ${r.noise*100} %, wahr ${r.th}° (${r.tx}, ${r.ty})${r.mh?`, Mondhinweis ${r.mh} px daneben`:''}: σ0 ${f(r.s0)} | σ1 ${f(r.s1)}  Fehler σ1 ${e.toFixed(4)}°, ${et.toFixed(3)} px`);
     if(r.noise<=0.02&&(e>0.03||et>0.05))fail.push(`Registrierung ${r.th}°/${r.tx},${r.ty}`);
     if(et>0.1)fail.push(`Versatz ${r.th}°/${r.tx},${r.ty} bei ${r.noise}`);
   }

@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.10'
+VERSION = '1.11'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)
@@ -1198,6 +1198,18 @@ def himmel_vor_filter(hdr, moon, sun, himmel, bw, step):
     return hs, sky, eps, sig
 
 
+def knie_parameter(p, log=print):
+    """Lichter-Knie (Skript 1.11 / Tool 2.25): Schalter „knie“, Einsatz „knieK“, Weißpunkt „knieW“ aus dem Tool-JSON.
+    Fehlt der Schalter (JSON vor Tool 2.25), ist das Knie aus -> gleiches Bild wie beim damaligen Export. Werte außerhalb
+    der Reglerbereiche (0,8–0,98 bzw. 4–30) werden wie im Tool begrenzt und gemeldet."""
+    an = bool(p.get('knie', False))
+    k = float(p.get('knieK', 0.9)); w = float(p.get('knieW', 14.0))
+    k2 = min(max(k, 0.8), 0.98); w2 = min(max(w, 4.0), 30.0)
+    if an and (k2 != k or w2 != w):
+        log(f'  Lichter-Knie: Werte begrenzt (ab {k:g} -> {k2:g}, Weißpunkt {w:g} -> {w2:g})')
+    return an, k2, w2
+
+
 def gain_lut(prof, alpha, R, bw, sky=0.0, boden=None):
     """Radialausgleich: Verstärkung exp(α·(C(1,25 R) − C(r))), C = ln max(e^P − Himmel, Boden), begrenzt auf ×/÷ 300
     (gainLUT im Tool). Boden = Himmel (Standard) bzw. der schon vor dem Filter abgezogene Himmel (himmelVorFilter, dann
@@ -1565,8 +1577,10 @@ def main():
         prot['himmelVorFilter'] = vor
     out16 = np.empty((H, W, 3), np.uint16)
     cx, cy, R, c, sn, iq = moon_args(moon)
+    knie, knie_k, knie_w = knie_parameter(p, log)
     K.tone(dev, 2.0 ** p['ev'], p['bp'], p['ks'], p['gam'], p['sat'], gl, 1 / bw, sun[0], sun[1], cx, cy, R, a.mondkante,
-           black, c, sn, iq, out16, sky)
+           black, c, sn, iq, out16, sky, knie, knie_k, knie_w)
+    prot['knie'] = {'an': knie, 'k': knie_k, 'weiss': knie_w}
     prot['himmel'] = [float(v) for v in sky]
 
     info = {'skript': f'finsternis_voll.py {VERSION}', 'aufloesung': [W, H], 'faktor': F, 'mond': {k: moon[k] for k in ('cx', 'cy', 'r', 'q', 'phi')},
