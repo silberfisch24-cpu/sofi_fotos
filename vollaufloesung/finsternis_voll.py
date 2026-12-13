@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.13'
+VERSION = '1.14'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)
@@ -875,13 +875,17 @@ def moon_args(m):
 
 # ====================================================================== eine Serie
 def process_series(K, files, p, color, F, half, demosaic, threads, tpl=None, ref=None, init_shift=None,
-                   init_moon=None, ellipse=True, t_override=None, label='', flat=None, korr=None, farbversatz='auto'):
+                   init_moon=None, ellipse=True, t_override=None, label='', flat=None, korr=None, farbversatz='auto', disp_fest=None):
     """Eine Serie wie im Tool: dekodieren → nach Belichtung sortieren → gemeinsamer WB + Matrix →
     ausrichten (Kette benachbarter Belichtungen, Lucas-Kanade) → verschieben → Belichtung messen → Mondrand.
-    init_shift: Versätze aus dem JSON (Ausgabepixel) als Startwerte; init_moon: Mond aus dem JSON."""
+    init_shift: Versätze aus dem JSON (Ausgabepixel) als Startwerte; init_moon: Mond aus dem JSON.
+    disp_fest: ('fest', disp der bearbeiteten Serie oder None) bei farbvEinheitlich (Skript 1.14): nicht messen, übernehmen."""
     disp = None
     raw_in = all(RAWX.search(f) for f in files)
-    if raw_in and korr is not None and farbversatz != 'aus':
+    if raw_in and korr is not None and farbversatz != 'aus' and disp_fest is not None:
+        disp = dict(disp_fest[1], uebernommen=True) if disp_fest[1] else None
+        log(f'{label}: Farbversatz der bearbeiteten Serie übernommen' + ('' if disp else ' (dort nicht gemessen: keine Korrektur)'))
+    elif raw_in and korr is not None and farbversatz != 'aus':
         disp = probe_dispersion(K, files, korr, p, F, half, demosaic, threads, ellipse, label)
         if disp is not None:
             big = max(math.hypot(*disp['R']), math.hypot(*disp['B']))
@@ -1004,7 +1008,7 @@ REG_D0, REG_D1 = 1.25, 2.5  # nur innere Korona, beide Monde bis 1,25 R ausgeble
 
 
 # Plausibilität einer weiteren Serie (nur Hinweis, nichts wird abgewählt; Tool: plausiSerie/PLAUSI).
-# Bildfelddrehung über die ganze Totalität ≈ 0,04° (2,87°/h); die Korona ist in 57 s konstant, ein Helligkeitsfaktor
+# Bildfelddrehung Δt · 2,87°/h, über die 57 s der Totalität also ≈ 0,045°; die Korona ist in 57 s konstant, ein Helligkeitsfaktor
 # außerhalb 0,75…1,33 kommt von Durchsicht oder Streulicht (18-Serien-Lauf 13.12.: Serie 18 −0,29°, ×0,51, 60 % verworfen).
 PLAUSI = {'dreh': 0.1, 'k0': 0.75, 'k1': 1.33, 'kappa': 0.2}
 # Abweichung zur Tool-Vorschau, ab der das Protokoll „Vorschau weicht ab“ meldet (Drehung in Grad, Versatz in Arbeitspixeln)
@@ -1480,6 +1484,11 @@ def main():
 
     # ---------------- weitere Serien
     done = []
+    # Farbversatz einheitlich (Schalter farbvEinheitlich, Standard aus): weitere Serien übernehmen die Messung der
+    # bearbeiteten Serie. Die Dispersion ändert sich in den 57 s um ≈ 2 % (≈ 0,04 px), die Einzelmessung streut 0,12–0,3 px;
+    # weitere Serien wirken nur in Zone B. Spart die Probe-Dekodierung in voller Auflösung (≈ 6 s je Serie bei halb).
+    farbv_einheitlich = bool(p.get('farbvEinheitlich', False))
+    s0_disp = s0['farbversatz']
     if others:
         os.makedirs(cache, exist_ok=True)
         sig = max(1.0, F)
@@ -1492,7 +1501,8 @@ def main():
                 im = {'cx': to_full(jm2['cx']), 'cy': to_full(jm2['cy']), 'r': jm2['r'] * F, 'q': jm2.get('q', 1), 'phi': jm2.get('phi', 0)} if jm2 else None
                 marke(f'{name}: lesen, ausrichten, fusionieren', bilder=len(files), mpx=round(H * W * len(files) / 1e6, 2))
                 si = process_series(K, files, p, color, F, half, a.demosaik, a.threads, tpl=tpl, init_moon=im, ellipse=ellipse, label=name,
-                                    flat=flat, korr=korr, farbversatz=a.farbversatz)
+                                    flat=flat, korr=korr, farbversatz=a.farbversatz,
+                                    disp_fest=('fest', s0_disp) if farbv_einheitlich else None)
                 hd, _, emax = merge_series(K, si, p, False)
                 hd *= emax / ref_E
                 del si['al']

@@ -197,7 +197,7 @@ a.dl{color:var(--accent)}
     <details class="pn" data-k="mond" open><summary>Mond</summary><div class="pb">
       <div class="row"><button class="btn" id="fitmoon">Mond suchen</button><button class="btn" id="clickmoon">Mitte anklicken</button></div>
       <div class="row"><label title="Vignettierung und Farbquerfehler aus dem Objektivprofil (Lensfun, oder eine Adobe-LCP-Datei mit den Bildern hineinziehen); Rot/Blau auf die Mitte der Bayer-Blöcke"><input type="checkbox" id="objkorr" checked> Objektivprofil</label>
-        <label title="Versatz von Rot und Blau gegen Grün am Mondrand messen und korrigieren (atmosphärische Dispersion bei tiefem Sonnenstand)"><input type="checkbox" id="dispkorr" checked> Farbversatz</label></div>
+        <label title="Versatz von Rot und Blau gegen Grün am Mondrand messen und korrigieren (atmosphärische Dispersion bei tiefem Sonnenstand)"><input type="checkbox" id="dispkorr" checked> Farbversatz</label> <label title="Farbversatz nur an der bearbeiteten Serie messen und für alle weiteren Serien übernehmen (Standard aus). Die Dispersion ändert sich während der Totalität nur um ≈ 0,04 px, eine Einzelmessung je Serie streut 0,12–0,3 px; bei weiteren Serien wirkt sie nur in der Korona (Zone B). Spart im Vollauflösungs-Skript ≈ 6 s je Serie."><input type="checkbox" id="farbveinh"> für alle Serien gleich</label></div>
       <p class="hint" id="objinfo"></p>
       <div class="row"><label title="Erlaubt eine leicht elliptische Mondscheibe; bei tiefem Sonnenstand staucht die Refraktion das Bild senkrecht"><input type="checkbox" id="ellipse" checked> Abplattung zulassen</label></div>
       <div id="sl-moon"></div>
