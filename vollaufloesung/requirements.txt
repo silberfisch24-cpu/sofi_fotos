@@ -4,3 +4,4 @@ numba>=0.60
 rawpy>=0.24
 tifffile>=2024.1
 scipy>=1.13
+psutil>=5.9   # optional: Leistungsmessung (--leistung, Schalter „Leistung messen“)

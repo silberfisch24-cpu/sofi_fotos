@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.9'
+VERSION = '1.10'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)
@@ -43,6 +43,22 @@ T0 = time.time()
 
 def log(msg):
     print(f'[{time.time() - T0:7.1f} s] {msg}', flush=True)
+
+
+# Leistungsmessung (--leistung, ab 1.10): reine Messung, ohne Schalter kein Import und kein Thread
+LM = None
+
+
+def marke(name, **extra):
+    """Beginnt eine Messphase (nur mit --leistung). extra: z. B. mpx = verarbeitete Megapixel für den Durchsatz."""
+    if LM is not None:
+        LM.marke(name, extra or None)
+
+
+def marke_extra(**extra):
+    """Ergänzt die laufende Messphase (z. B. Megapixel, die erst nach dem Lesen bekannt sind)."""
+    if LM is not None and LM.phasen:
+        LM.phasen[-1]['extra'] = {**(LM.phasen[-1]['extra'] or {}), **extra}
 
 
 # ====================================================================== Parameter lesen
@@ -1297,6 +1313,8 @@ def main():
                     help='json = wie im Tool gewählt, alle = alle Serien (Streulicht-Serien fliegen raus), keine = nur die bearbeitete Serie')
     ap.add_argument('--mittelung', choices=['json', 'mittel', 'median', 'kappa'], default='json',
                     help='Kombination der Serien in Zone B: mittel, median oder kappa (Kappa-Sigma, ab 3 Werten je Pixel)')
+    ap.add_argument('--leistung', action='store_true',
+                    help='Laufzeit, Speicher, CPU- und GPU-Last je Phase messen → <name>_leistung.json/.md (braucht psutil; GPU über nvidia-smi)')
     ap.add_argument('--kappa', type=float, default=None, help='κ für --mittelung kappa (Standard: JSON parameter.serienKappa, sonst 3)')
     ap.add_argument('--mondkante', type=float, default=1.5, help='Weiche Kante der schwarzen Mondscheibe in Pixeln (Standard 1,5)')
     ap.add_argument('--neu-ausrichten', action='store_true', help='Versätze nicht aus dem JSON übernehmen, sondern neu suchen')
@@ -1317,6 +1335,12 @@ def main():
                     help='Korona-Filter vor der Entwicklung (json = wie im Tool gewählt); das lineare 32-Bit-TIFF bleibt ungefiltert')
     ap.add_argument('--filter-staerke', type=float, default=None, help='Stärke des Korona-Filters (0…1, Standard wie im Tool)')
     a = ap.parse_args()
+    global LM
+    if a.leistung:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts'))
+        import leistung
+        LM = leistung.Messung('selbst').start()
+        marke('Start, Kerne kompilieren')
 
     import numba
     numba.set_num_threads(max(1, min(a.threads, numba.config.NUMBA_NUM_THREADS)))
@@ -1387,6 +1411,7 @@ def main():
     init_moon = {'cx': to_full(jm['cx']), 'cy': to_full(jm['cy']), 'r': jm['r'] * F, 'q': 1 - (jm.get('abplattung') or 0), 'phi': jm.get('grosseAchseGrad') or 0}
     t_over = {b['datei']: b['t'] for b in bilder if b.get('t')}
     # Reihenfolge wie im JSON (nach Belichtung sortiert): Dateiliste in dieser Reihenfolge übergeben
+    marke(f'{serien[cur]["name"] if cur is not None else "Serie"}: lesen, ausrichten (bearbeitet)', bilder=len(ed_files))
     s0 = process_series(K, ed_files, p, color, F, half, a.demosaik, a.threads, tpl=tpl, ref=J.get('referenzbild'),
                         init_shift=init_shift, init_moon=init_moon, ellipse=ellipse, t_override=t_over,
                         label=serien[cur]['name'] if cur is not None else 'Serie', flat=flat, korr=korr, farbversatz=a.farbversatz)
@@ -1396,7 +1421,9 @@ def main():
         if init_shift and i < len(s0['shifts']):
             d = math.hypot(s0['shifts'][i][0] - init_shift[i][0], s0['shifts'][i][1] - init_shift[i][1])
             log(f'  {s0["frames"][i]["name"]}: Versatz ({s0["shifts"][i][0]:8.2f}, {s0["shifts"][i][1]:8.2f}) px, Abweichung zum Tool {d:.2f} px')
+    marke_extra(mpx=round(s0['H'] * s0['W'] * len(ed_files) / 1e6, 2))
     log('Fusion der bearbeiteten Serie …')
+    marke('Fusion bearbeitete Serie', mpx=round(s0['H'] * s0['W'] * len(ed_files) / 1e6, 2))
     ref_out, ref_B, ref_E = merge_series(K, s0, p, want_b=bool(others))
     moon = s0['moon']
     H, W = s0['H'], s0['W']
@@ -1417,12 +1444,14 @@ def main():
                 files = find_files(a.ordner, s['dateien'])
                 jm2 = s.get('mond')
                 im = {'cx': to_full(jm2['cx']), 'cy': to_full(jm2['cy']), 'r': jm2['r'] * F, 'q': jm2.get('q', 1), 'phi': jm2.get('phi', 0)} if jm2 else None
+                marke(f'{name}: lesen, ausrichten, fusionieren', bilder=len(files), mpx=round(H * W * len(files) / 1e6, 2))
                 si = process_series(K, files, p, color, F, half, a.demosaik, a.threads, tpl=tpl, init_moon=im, ellipse=ellipse, label=name,
                                     flat=flat, korr=korr, farbversatz=a.farbversatz)
                 hd, _, emax = merge_series(K, si, p, False)
                 hd *= emax / ref_E
                 del si['al']
                 log(f'{name}: an der Korona registrieren …')
+                marke(f'{name}: registrieren, verschieben', mpx=round(H * W / 1e6, 2))
                 Lb = smooth_for_registration(hd, sig)
                 ini = None
                 if s.get('drehungGrad') is not None and s.get('versatz') and not a.neu_ausrichten:
@@ -1449,6 +1478,7 @@ def main():
             except (RuntimeError, SystemExit) as e:
                 log(f'  {name}: {e} – wird ausgelassen')
         # Streulicht-Prüfung
+        marke('Streulicht-Prüfung')
         if done:
             stp = max(2, int(round(F)))
             L = [sector_log(ref_out, moon, None, stp)] + [sector_log(d['rgb'], moon, d['cov'], stp) for d in done]
@@ -1470,6 +1500,7 @@ def main():
     # ---------------- Serien mitteln
     hdr = ref_out
     if done:
+        marke(f'Serien mitteln ({comb_mode})', serien=len(done) + 1, mpx=round(H * W * (len(done) + 1) / 1e6, 2))
         mname = {'median': 'Median', 'kappa': 'Kappa-Sigma'}.get(comb_mode, 'Mittelwert')
         log(f'{len(done)} weitere Serie(n) in Zone B mitteln ({mname}) …')
         cx, cy, R, c, sn, iq = moon_args(moon)
@@ -1490,6 +1521,7 @@ def main():
 
     # ---------------- Entwicklung
     log('Entwicklung …')
+    marke('Entwicklung (Himmel, Filter, Tonwerte)', mpx=round(H * W / 1e6, 2))
     sd = J.get('sonnenmitte') or {'dx': 0, 'dy': 0}
     sun = (moon['cx'] + sd['dx'] * F, moon['cy'] + sd['dy'] * F)
     bw = 1.5 * F
@@ -1542,6 +1574,7 @@ def main():
     desc = json.dumps(info, ensure_ascii=True)
     base = os.path.join(out_dir, a.name)
     log(f'Schreibe {base}_16bit.tif …')
+    marke('Dateien schreiben')
     write_tiff(base + '_16bit.tif', out16, desc)
     write_preview(base + '_vorschau.png', out16)
     dev = None
@@ -1562,6 +1595,12 @@ def main():
                 os.remove(fn)
             except OSError:
                 pass
+    if LM is not None:
+        LM.konfiguration = {'aufloesung': f'{W}×{H}', 'modus': a.aufloesung, 'serien': len(done) + 1, 'mittelung': comb_mode,
+                            'bilderJeSerie': len(ed_files), 'threads': a.threads, 'skript': VERSION}
+        LM.stopp()
+        pj, pm = LM.schreiben(out_dir, a.name)
+        log(f'Leistung: {os.path.basename(pm)}')
     log(f'Fertig in {time.time() - T0:.0f} s.')
 
 

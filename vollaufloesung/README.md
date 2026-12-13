@@ -47,6 +47,7 @@ TIFF/PNG, in dem das JSON steckt) auf die Original-RAWs an, in voller Sensoraufl
 | `--demosaik AHD` | Demosaik-Verfahren in voller Auflösung (AHD, DCB, DHT, AAHD, VNG, PPG, LINEAR) |
 | `--serien json\|alle\|keine` | Serien wie im Tool gewählt, alle im Ordner gefundenen Serien, oder nur die bearbeitete Serie |
 | `--mittelung json\|mittel\|median\|kappa` | Mittelung der Korona (Zone B) über die Serien (kappa ab 1.9, siehe unten) |
+| `--leistung` | Laufzeit, Speicher (echte Spitze), CPU- und GPU-Last je Phase messen → `<name>_leistung.json/.md` (ab 1.10; braucht psutil, GPU über nvidia-smi). Ändert nichts am Bild |
 | `--kappa` | κ für `--mittelung kappa` (Standard: `parameter.serienKappa` aus dem JSON, sonst 3) |
 | `--neu-ausrichten` | Versätze nicht aus dem JSON übernehmen, sondern ganz neu suchen |
 | `--objektiv auto\|lcp\|lensfun\|aus` | Vignettierung und Farbquerfehler aus dem Objektivprofil (siehe unten), Standard `auto` |
@@ -263,6 +264,9 @@ Pixel dadurch von 27 841 auf 36 868.
 | Tool gegen Skript | `python tests/vergleich_tool.py <tool-HDR> <skript_linear32.tif> <parameter.json>` | echte CR3 (2 Serien, Skript voll, Tool 1400 px), mediane Abweichung der Helligkeit: Rand 0,75 %, innere Korona 0,46 %, mittlere 0,58 %, äußere 0,95 %; Farbe log(R/G), log(B/G) je ≤ 0,16 % |
 
 ## Testvarianten (Regressionsprüfung, `testvarianten.py`)
+
+Mit `--leistung` misst jeder Lauf zusätzlich Laufzeit, RAM-Spitze, CPU- und GPU-Last; `bericht.md` bekommt eine Tabelle
+„Leistung“, Einzelheiten je Phase stehen in `<variante>/<variante>_leistung.md`.
 
 Rechnet eine feste Liste von Varianten (`tests/varianten.json`) mit diesem Skript auf denselben RAWs und vergleicht
 sie, damit eine Änderung nichts kaputtmacht, was vorher gut war. Standard ist halbe Auflösung (≈ 4× schneller).

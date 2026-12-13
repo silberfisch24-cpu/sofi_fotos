@@ -104,6 +104,8 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
   Rot/Blau: gemessen und korrigiert auf ≤ 0,08 Arbeitspixel.
 - Kappa-Sigma (v2.23): `python tests/serien_testbilder.py ORDNER --gleich`, dann `node tests/tool_v223.js ORDNER`
   (Mittelwert-Prüfsumme gleich v2.21/v2.22, κ 100 = Mittelwert, eingefügter Ausreißer entfernt, GPU-Pfad aus).
+- Leistung messen (v2.24): `python scripts/leistung.py --selbsttest [Ordner]` (Messmodul) und
+  `node tests/tool_v224.js ORDNER` (Testbilder `--gleich`; Prüfsumme unverändert, ergebnis/leistung/<Zeit>/ geschrieben).
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 
