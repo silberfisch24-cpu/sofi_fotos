@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.30';
+const VERSION='2.31';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -2729,7 +2729,7 @@ function perfEnd(){
   for(const l of PERF.lt){const a=Math.max(l.s,c.t0),b=Math.min(l.s+l.d,t1);if(b>a){sum+=b-a;mx=Math.max(mx,b-a)}}
   const pm=performance.memory;/* nur Chromium, ohne ArrayBuffer-Daten */
   const e={name:c.name,dauerMs:Math.round(t1-c.t0),mpx:c.extra.mpx||null,blockiertMs:Math.round(sum),laengsterBlockMs:Math.round(mx),speicherMB:null,
-    datenMB:perfDaten(),jsHeapMB:pm?Math.round(pm.usedJSHeapSize/2**20):null,extra:c.extra};
+    datenMB:perfDaten(),historieMB:Math.round((H.bytes||0)/2**20),jsHeapMB:pm?Math.round(pm.usedJSHeapSize/2**20):null,extra:c.extra};
   if(PERF.eintraege.length<2000)PERF.eintraege.push(e);
   perfMem(e);
 }
@@ -2766,7 +2766,7 @@ async function perfSchalter(an){
   }
   perfEnd();PERF.an=false;if(PERF.obs){PERF.obs.disconnect();PERF.obs=null}
   out.textContent='Speichere … (Tab-Speicher wird gemessen, bis ≈ 20 s)';
-  const pm=performance.memory,fin={name:'Ende (Tab-Speicher)',dauerMs:0,speicherMB:null,datenMB:perfDaten(),jsHeapMB:pm?Math.round(pm.usedJSHeapSize/2**20):null,extra:{}};
+  const pm=performance.memory,fin={name:'Ende (Tab-Speicher)',dauerMs:0,speicherMB:null,datenMB:perfDaten(),historieMB:Math.round((H.bytes||0)/2**20),jsHeapMB:pm?Math.round(pm.usedJSHeapSize/2**20):null,extra:{}};
   if(PERF.mem)await Promise.race([PERF.mem,new Promise(r=>setTimeout(r,25000))]);
   const p=perfMem(fin);if(p)await Promise.race([p,new Promise(r=>setTimeout(r,25000))]);
   const br=[...PERF.eintraege,fin];
@@ -2824,7 +2824,7 @@ addEventListener('drop',e=>{e.preventDefault();dragN=0;document.body.classList.r
 addEventListener('resize',()=>{layoutCanvas();drawOverlay()});
 
 /* ---------- Historie (wie Lightroom): jeder Bearbeitungsschritt, Klick springt hin, Maus darüber zeigt das Bild ---------- */
-const H={list:[],i:-1,restoring:false,pend:null};
+const H={list:[],i:-1,restoring:false,pend:null,bytes:0};
 function histSnap(){
   return {p:{...S.p},moon:{...S.moon},sun:{...S.sun},ref:S.ref,useSeries:S.useSeries,combMode:S.combMode,ser:S.series.map(s=>!!s.use),
     fr:S.frames.map(f=>[f.t,f.evc,f.zoneA,f.zoneB,f.dx,f.dy,f.em]),black:$('#black').checked,ell:$('#ellipse').checked};
@@ -2832,7 +2832,7 @@ function histSnap(){
 function histKey(sn){return JSON.stringify(sn)}
 function histReset(label){
   for(const e of H.list)if(e.img&&e.img.close)e.img.close();
-  H.list=[];H.i=-1;histWhenIdle(label,true);
+  H.list=[];H.i=-1;H.bytes=0;histWhenIdle(label,true);
 }
 function histPush(label,force){
   if(H.restoring||!S.frames.length)return;
@@ -2842,18 +2842,47 @@ function histPush(label,force){
   const e={label,s:sn,k,img:null,t:new Date()};H.list.push(e);
   if(H.list.length>300){const x=H.list.shift();if(x.img&&x.img.close)x.img.close()}
   H.i=H.list.length-1;
-  /* Vorschaubilder nur für die letzten 30 Schritte behalten (Speicher) */
-  let n=0;for(let j=H.list.length-1;j>=0;j--){if(H.list[j].img&&++n>30){H.list[j].img.close&&H.list[j].img.close();H.list[j].img=null}}
+  histBudget();
   H.pend=e;if(!job&&!S.busy&&S.hdr&&S.hdr.s===1&&S.view==='result')histThumb();
   renderHist();
 }
 function histWhenIdle(label,force){
   const go=()=>{if(S.busy||S.pipe||job||sched||running){setTimeout(go,60);return}histPush(label,force)};setTimeout(go,30);
 }
-function histThumb(){
+/* Vorschaubilder in voller Arbeitsauflösung (sonst passt das Überfahren bei großer Auflösung und Zoom nicht zum Hauptbild).
+   Speicher: höchstens 30 Vorschauen und zusammen höchstens HIST_MB, die neuesten behalten; der aktive Schritt behält
+   seine immer. Je Vorschau Breite·Höhe·4 Byte (RGBA): RAW halbe Größe (90D 3480×2320) 32 MB → etwa 23 Vorschauen,
+   1400 px (1400×933) 5,2 MB → 30. ImageBitmaps zählen nicht zum JS-Heap; die Summe führt H.bytes (Leistungsprotokoll:
+   historieMB). Verdrängte Bitmaps immer mit close() freigeben, sonst erst beim Garbage Collector. */
+const HIST_MB=768;
+const histBytes=e=>e.img?e.img.width*e.img.height*4:0;
+function histDrop(e){if(e&&e.img){e.img.close&&e.img.close();e.img=null;e.noImg=true}}
+function histBudget(){
+  const keep=H.list[H.i];let n=0,b=histBytes(keep);if(keep&&keep.img)n=1;
+  for(let j=H.list.length-1;j>=0;j--){
+    const e=H.list[j];if(!e.img||e===keep)continue;
+    const nb=histBytes(e);
+    if(n+1>30||b+nb>HIST_MB*1048576)histDrop(e);else{b+=nb;n++}
+  }
+  H.bytes=b;
+}
+/* älteste Vorschau außer der aktiven freigeben (Rückgabe: ob eine frei wurde) */
+function histDropOldest(){
+  const keep=H.list[H.i];
+  for(const e of H.list)if(e.img&&e!==keep){histDrop(e);histBudget();return true}
+  return false;
+}
+async function histThumb(){
   const e=H.pend;if(!e||!window.createImageBitmap)return;H.pend=null;
-  const sc=Math.min(1,900/Math.max(cv.width,cv.height));
-  createImageBitmap(cv,{resizeWidth:Math.max(1,Math.round(cv.width*sc)),resizeHeight:Math.max(1,Math.round(cv.height*sc)),resizeQuality:'medium'}).then(b=>{if(e.img&&e.img.close)e.img.close();e.img=b}).catch(()=>{});
+  let b=null;
+  for(let k=0;k<2&&!b;k++){
+    try{b=await createImageBitmap(cv)}
+    catch(err){if(!(k===0&&histDropOldest())){console.warn('Historie: keine Vorschau',err);break}}/* z. B. Speicher: einmal Platz schaffen, dann ohne Vorschau */
+  }
+  if(!b)return;/* der Eintrag selbst bleibt, nur ohne Vorschau */
+  if(!H.list.includes(e)){b.close();return}/* Eintrag inzwischen verworfen */
+  if(e.img&&e.img.close)e.img.close();
+  e.img=b;e.noImg=false;histBudget();renderHist();
 }
 function histRestore(j){
   const e=H.list[j];if(!e||S.busy)return;
@@ -2868,7 +2897,7 @@ function histRestore(j){
     $('#black').checked=sn.black;$('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#farbveinh').checked=!!S.p.farbvEinheitlich;$('#kappaap').checked=!!S.p.kappaArbeitspixel;$('#knie').checked=!!S.p.knie;$('#struktur').checked=!!S.p.struktur;$('#ellipse').checked=sn.ell;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
     $('#seruse').checked=S.useSeries;$('#sermode').value=S.combMode;
     syncSliders();setupGeoSliders();renderTable();renderSeries();
-    H.i=j;S.msg='Historie: '+e.label;
+    H.i=j;histBudget();S.msg='Historie: '+e.label;
     request('merge',1);
   }finally{H.restoring=false}
   renderHist();
@@ -2888,20 +2917,27 @@ function renderHist(){
   for(let j=H.list.length-1;j>=0;j--){
     const e=H.list[j],li=document.createElement('li');li.dataset.j=j;li.textContent=e.label;li.title=e.label+' · '+histFmt(e.t);
     if(j===H.i)li.className='cur';else if(j>H.i)li.className='fut';
+    if(e.noImg&&!e.img){li.classList.add('novw');li.title+=' · keine Vorschau mehr (Speichergrenze)'}
     ol.appendChild(li);
   }
+  ol.title=`Vorschauen: ${H.list.filter(e=>e.img).length}, ${Math.round((H.bytes||0)/2**20)} von ${HIST_MB} MB`;
   $('#undo').disabled=H.i<=0;$('#redo').disabled=H.i>=H.list.length-1;
   fitHist();
 }
 {
   const ol=$('#hist'),hov=document.createElement('canvas');hov.id='hov';$('#wrap').insertBefore(hov,$('#ov'));
-  const show=e=>{if(!e||!e.img){hov.style.display='none';return}hov.width=e.img.width;hov.height=e.img.height;hov.getContext('2d').drawImage(e.img,0,0);hov.style.display='block'};
+  /* Gleiche Pixelgröße wie das Hauptbild: #hov liegt per CSS deckungsgleich über #cv, Zoom und Ausschnitt gelten damit mit */
+  const show=e=>{
+    if(!e||!e.img||e.img.width!==cv.width||e.img.height!==cv.height){hov.style.display='none';return}
+    if(hov.width!==e.img.width||hov.height!==e.img.height){hov.width=e.img.width;hov.height=e.img.height}
+    const g=hov.getContext('2d');g.clearRect(0,0,hov.width,hov.height);g.drawImage(e.img,0,0);hov.style.display='block';
+  };
   ol.addEventListener('mouseover',ev=>{const li=ev.target.closest('li');if(!li)return;const j=+li.dataset.j;show(j===H.i?null:H.list[j])});
   ol.addEventListener('mouseleave',()=>show(null));
   ol.addEventListener('click',ev=>{const li=ev.target.closest('li');if(!li)return;show(null);histRestore(+li.dataset.j)});
   $('#undo').addEventListener('click',()=>histRestore(H.i-1));
   $('#redo').addEventListener('click',()=>histRestore(H.i+1));
-  $('#histclear').addEventListener('click',()=>{const e=H.list[H.i];if(!e)return;for(const x of H.list)if(x!==e&&x.img&&x.img.close)x.img.close();H.list=[e];H.i=0;renderHist()});
+  $('#histclear').addEventListener('click',()=>{const e=H.list[H.i];if(!e)return;for(const x of H.list)if(x!==e&&x.img&&x.img.close)x.img.close();H.list=[e];H.i=0;histBudget();renderHist()});
   addEventListener('keydown',ev=>{
     if(!(ev.ctrlKey||ev.metaKey))return;const t=ev.target;if(t&&(t.tagName==='TEXTAREA'||(t.tagName==='INPUT'&&/text|number/.test(t.type))))return;
     const k=ev.key.toLowerCase();
