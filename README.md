@@ -131,6 +131,9 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
   FNRGF-Ordnung 1–28, Prot.-Luft 0–1,2; beim Einstellen bleibt d1 ≥ d0 + 0,005 R. Ältere JSON mit Werten außerhalb
   laden unverändert (Meldung), Rechnung gleich. Test `node tests/tool_v233.js [tool/finsternis-fusion.html] [ALTE_HTML]`;
   Korona Tool = Skript mit Ordnung 28: `node tests/tool_korona.js URL ORDNER 28`.
+- Tempo RAW halb, Schritt A (v2.34, Ergebnis bitgleich): Mondsuche löscht/durchsucht nur das Rechteck der Flutfüllung,
+  Farbversatz-Abtastung ohne Allokation je Pixel. Test `node tests/tool_tempo.js RAWORDNER` (eine CR3-Serie; vergleicht die
+  alten Fassungen v2.33 mit den neuen bitweise und misst die Zeiten). Plan: `plaene/beschleunigung_raw_halb.md` (Projektordner).
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 
