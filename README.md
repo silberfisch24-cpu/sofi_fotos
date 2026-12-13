@@ -107,7 +107,7 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
 - Leistung messen (v2.24): `python scripts/leistung.py --selbsttest [Ordner]` (Messmodul) und
   `node tests/tool_v224.js ORDNER` (Testbilder `--gleich`; Prüfsumme unverändert, ergebnis/leistung/<Zeit>/ geschrieben).
 - Lichter-Knie (v2.25): `node tests/tool_knie.js [URL] [Ordner]`, dann `python vollaufloesung/tests/knie_test.py [Ordner]`
-- Protuberanzen-Struktur (v2.26): `node tests/tool_struktur.js [URL] [Ordner]`, dann `python vollaufloesung/tests/struktur_test.py [Ordner]`
+- Protuberanzen-Struktur (v2.27): `node tests/tool_struktur.js [URL] [Ordner]`, dann `python vollaufloesung/tests/struktur_test.py [Ordner]`
   (neue Sitzung an, altes JSON aus und gleiches Bild, Begrenzung beim Laden, GPU = CPU, Tool = Skript).
 - Serien-Registrierung (v2.26): `node tests/tool_v226.js` (synthetische Korona mit 2 % und 5 % Rauschen,
   Drehung 0°/0,15°/0,6°; die Log-Bilder werden vor der Suche mit σ 1 Arbeitspixel geglättet wie im Skript, das behebt

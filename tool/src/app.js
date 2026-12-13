@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.26';
+const VERSION='2.27';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -1462,7 +1462,7 @@ function kneeCurve(m,k,W){
   const c=(1-k)*(W-k)/(W-1),f=k+(m-k)/(1+(m-k)/c);
   return f<1?f:1;
 }
-/* Protuberanzen-Struktur (v2.26, gleiche Rechnung wie vollaufloesung/prot_struktur.py, dort ausführlich begründet):
+/* Protuberanzen-Struktur (v2.27, gleiche Rechnung wie vollaufloesung/prot_struktur.py, dort ausführlich begründet):
    S = ln m_lin − G_σ(ln m_lin) (hellster Kanal nach Himmel, vor Verstärkung), Maske P = R/G > 3,25 (ungefiltert, ≙
    smoothstep(2,5; 4) > 0,5) und R < Mondabstand < 1,5 R, um den Rand e verkleinert (Kreuz-Erosion), mit f weich
    ausgeblendet; Faktor exp(m·(a·S − h)) für alle Kanäle nach dem Knie, über 1 durch max geteilt. Längen in R (ungerundet,

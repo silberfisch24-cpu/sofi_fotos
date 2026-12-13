@@ -1,4 +1,4 @@
-"""Protuberanzen-Struktur (Skript 1.12 / Tool 2.26, gleiche Rechnung wie strukturKarte in tool/src/app.js).
+"""Protuberanzen-Struktur (Skript 1.12 / Tool 2.27, gleiche Rechnung wie strukturKarte in tool/src/app.js).
 
 Setzt das Lichter-Knie voraus (Skript 1.11): Das Knie legt die Protuberanz als glatte, farbtonrichtige Basis knapp unter
 Weiß. Ihre Innenstruktur (in den Rohdaten ≈ 3 EV Umfang) bringt diese Ebene zurück, und zwar nur als Helligkeit:
