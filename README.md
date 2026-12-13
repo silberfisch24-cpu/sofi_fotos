@@ -145,6 +145,9 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
   bzw. spaltenweise in derselben Summenreihenfolge. Test `node tests/tool_fusion_pool.js ORDNER` (3 Testserien aus
   `serien_testbilder.py --gleich` oder CR3): Pool gegen Hauptthread bitweise, je Modus. Sicherheit serve.py:
   `python tests/serve_sicherheit.py`.
+- Tempo Schritt E (v2.38, bitgleich): Korona-Filter NRGF/FNRGF: die Ring-Statistik bleibt im Hauptthread (Summen in fester
+  Reihenfolge), m und s je Pixel (2K Winkelfunktionen je Pixel) rechnet der Pool bandweise. Hochpass unverändert.
+  tool_fusion_pool.js prüft NRGF, FNRGF 12 und 28 gegen den Hauptthread.
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 
