@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.12'
+VERSION = '1.13'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)
@@ -1588,6 +1588,7 @@ def main():
     sun = (moon['cx'] + sd['dx'] * F, moon['cy'] + sd['dy'] * F)
     bw = 1.5 * F
     import korona_filter as KF
+    import prot_struktur as PS
     # Im Tool-JSON flach unter parameter: filterArt, filterStaerke, filterOrdnung, filterDetail
     filt = dict(KF.STANDARD)
     for k, j in (('art', 'filterArt'), ('staerke', 'filterStaerke'), ('ordnung', 'filterOrdnung'), ('detail', 'filterDetail'), ('protSchutz', 'protSchutz')):
@@ -1628,8 +1629,24 @@ def main():
     out16 = np.empty((H, W, 3), np.uint16)
     cx, cy, R, c, sn, iq = moon_args(moon)
     knie, knie_k, knie_w = knie_parameter(p, log)
-    K.tone(dev, 2.0 ** p['ev'], p['bp'], p['ks'], p['gam'], p['sat'], gl, 1 / bw, sun[0], sun[1], cx, cy, R, a.mondkante,
-           black, c, sn, iq, out16, sky, knie, knie_k, knie_w)
+    st_an, st_a, st_h = PS.struktur_parameter(p, log)
+    if st_an and not knie:
+        log('  Protuberanzen-Struktur: wirkt nur mit Lichter-Knie (knie aus), übersprungen.')
+    if st_an and knie and moon.get('r'):
+        t_s = time.time()
+        lx0, ly0, st_m, st_S = PS.struktur_karte(dev, hdr, sky, cx, cy, R, c, sn, iq)
+        lf = PS.log_faktor(st_m, st_S, st_a, st_h)
+        n_m = int((st_m > 0).sum())
+        log(f'  Protuberanzen-Struktur: Stärke {st_a:g}, Luft {st_h:g}, Maske {n_m} px, {time.time() - t_s:.1f} s')
+        K.tone(dev, 2.0 ** p['ev'], p['bp'], p['ks'], p['gam'], p['sat'], gl, 1 / bw, sun[0], sun[1], cx, cy, R, a.mondkante,
+               black, c, sn, iq, out16, sky, knie, knie_k, knie_w, lf, lx0, ly0)
+        prot['struktur'] = {'an': True, 'staerke': st_a, 'luft': st_h, 'maskePixel': n_m,
+                            'sigmaR': PS.SIGMA_R, 'randR': PS.RAND_R, 'federR': PS.FEDER_R, 'kasten': [lx0, ly0] + list(st_m.shape[::-1])}
+        lf = st_m = st_S = None
+    else:
+        K.tone(dev, 2.0 ** p['ev'], p['bp'], p['ks'], p['gam'], p['sat'], gl, 1 / bw, sun[0], sun[1], cx, cy, R, a.mondkante,
+               black, c, sn, iq, out16, sky, knie, knie_k, knie_w)
+        prot['struktur'] = {'an': False}
     prot['knie'] = {'an': knie, 'k': knie_k, 'weiss': knie_w}
     prot['himmel'] = [float(v) for v in sky]
 

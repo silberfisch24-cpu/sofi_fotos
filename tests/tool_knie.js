@@ -17,7 +17,7 @@ const URL_=process.argv[2]||'http://127.0.0.1:8765/finsternis-fusion.html',OUT=p
   await pg.click('text=Demo');await pg.waitForTimeout(500);await idle();await pg.waitForTimeout(1000);await idle();
   fs.mkdirSync(OUT,{recursive:true});
   const r=await pg.evaluate(async()=>{
-    const S=__S,hd=S.hdr,res={};S.p.ks=7;S.p.gam=0.65;S.p.sat=1.2;
+    const S=__S,hd=S.hdr,res={};S.p.ks=7;S.p.gam=0.65;S.p.sat=1.2;S.p.struktur=false;/* nur das Knie prüfen (Struktur: tool_struktur.js) */
     const j=paramsJSON();res.exportHatKnie=('knie' in j.parameter)&&j.parameter.knie===true&&'knieK' in j.parameter&&'knieW' in j.parameter;/* nach dem Setzen des Looks: das Lade-JSON trägt denselben Look */
     /* helle rote „Protuberanz“ am linken Mondrand einsetzen: Y nach Verstärkung bis ≈ 13 (wie bei geschütztem Filter) */
     const sc=hd.s,cx=S.moon.cx/sc,cy=S.moon.cy/sc,R=S.moon.r/sc;
