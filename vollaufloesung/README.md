@@ -190,6 +190,20 @@ der Protuberanzen nur einen schmalen Saum am Mondrand (1,00–1,06 R), wo heute 
 Die Protuberanz liegt danach in den obersten Stufen (0,999…1): rot statt pink, aber noch ohne sichtbare Innenstruktur.
 Im PNG (8 Bit) liegen 0,9…1 auf ≈ 25 Stufen (Bänder möglich); zur Weiterbearbeitung TIFF 16. Protokoll: `knie`.
 
+Protuberanzen-Struktur (ab 1.12 / Tool 2.26, im Tool „Prot.-Struktur“ mit „Prot.-Struktur“ (Stärke a) und „Prot.-Luft“
+(h), JSON `struktur`, `strukturA`, `strukturLuft`; `prot_struktur.py`). **Standard in neuen Tool-Sitzungen: an; ältere
+JSON ohne den Schlüssel: aus.** Wirkt nur zusammen mit dem Lichter-Knie (ohne Knie übersprungen). Das Knie legt die Protuberanz glatt und farbtonrichtig knapp unter Weiß; ihre
+Innenstruktur (in den Rohdaten ≈ 3 EV) holt diese Ebene als reine Helligkeit zurück: S = ln m − G_σ(ln m) auf dem hellsten
+Kanal der linearen Daten nach dem Himmel, in der Rotmaske R/G > 3,25 (ungefiltert, R < Abstand < 1,5 R), um e verkleinert
+und mit f weich ausgeblendet; Faktor exp(m·(a·S − h)) nach dem Knie für alle Kanäle, über 1 durch das Maximum geteilt.
+Längen in R: σ = 0,006946 R, e = f = 0,013893 R, R/G-Glättung 0,004631 R (3, 6, 2 px bei R = 431,9 px voll). Gerechnet im
+Kasten Mond ± 1,6 R (voll ≈ 2 Mpx, < 1 s). Am Vollexport 20261212 ändert die Ebene 2106 Pixel (bis 1,07 R) und gleicht dem
+Labor (σ 3, weich) bis 6·10⁻⁴. Bekannt: Um den Kern bleibt ein heller Rand von ≈ e (dort entstünde sonst ein dunkler
+Umriss); Protuberanzen schmaler als ≈ 2e bekommen nur das Knie; a > 1,5 wirkt fleckig. In 1400 px Arbeitsauflösung ist
+σ < 1 Pixel: dort nur grob (Karte gegen voll: Korrelation 0,88), aussagekräftig ab RAW halbe Größe (Korrelation 0,996,
+gleicher Umfang; Tool meldet das). Stärke beim Laden auf ≤ 2, Luft auf
+0…0,6 begrenzt (mit Meldung). Protokoll: `struktur`.
+
 | Filter | Rechnung | Einstellungen |
 |--------|----------|---------------|
 | NRGF (Morgan, Habbal & Woo 2006) | je Ring (Breite R/100) Mittel m(r) und Streuung s(r) von L; L_f = m̄ + s̄·(L − m)/s, m̄ = m(1,25 R), s̄ = Median s(r) | Stärke (Mischung mit dem Original) |
@@ -270,6 +284,7 @@ Pixel dadurch von 27 841 auf 36 868.
 |------|--------|----------|
 | rawpy-Pipeline linear, Weißpunkt | `python tests/rawpy_linear_check.py IMG_9380.CR3` | 90D: Abweichung ≤ 1 Digit (voll), ≤ 1,5 Digit (halb), Achsenabschnitt ≤ 1 Digit; alle 17544 gesättigten Rohpixel als Clip markiert |
 | Lichter-Knie | `python tests/knie_test.py [Ordner von tests/tool_knie.js]` | Formel f(k)=k, f'(k)=1, f(W)=1, monoton (20 Paare k, W); Knie aus = kerne.tone aus main pixelgleich; an: unter k unverändert, Farbton ≤ 2·10⁻³ ln, Struktur über Y = 1 und Y = 8 (Rangkorrelation ≥ 0,98); Tool = Skript an/aus ≤ 1 Stufe von 65535 |
+| Protuberanzen-Struktur | `python tests/struktur_test.py [Ordner von tests/tool_struktur.js]` | JSON ohne Schlüssel = aus, Grenzen; ohne Karte = kerne.tone aus main pixelgleich; synthetisch: Maske nur an der Rotfläche, nicht im Mond, nicht über 1,5 R, außerhalb bitgleich, Kern mehr Umfang, Farbton ≤ 0,02 ln; Tool = Skript: Karte ≤ 10⁻³, Ausgabe ≤ 2 Stufen |
 | Kappa-Sigma | `python tests/kappa_test.py` | Mittelwert unverändert; Kappa-Sigma = Mittelwert bei 2 Serien und bei κ 100; 18 Serien: Rauschen ×1,007 (Median ×1,20); Ausreißer 30 σ entfernt; Himmelsversatz 3 σ einer Serie: 0,3 % verworfen |
 | Synthetische Regression | `python tests/regression_synthetik.py [Arbeitsordner]` | 3 Serien, Drehung 0/0,6/1,2°, Streulicht in Serie 3; Versätze ≤ 0,18 px, Mond ≤ 0,04 px, Belichtung ≤ 0,7 %, Registrierung ≤ 0,21 px, Serie 3 ausgelassen |
 | Korona-Filter | `python tests/korona_vergleich.py [Ordner von tests/tool_korona.js]` | NRGF macht ein radiales Profil flach (Ringmittel ±0,001), FNRGF entfernt cos 2θ (0,50 → 0,005), Hochpass gleicht Strahlkontraste an (8,8 → 3,2); Tool = Skript bei gleicher Eingabe: \|ln(Tool/Skript)\| ≤ 2·10⁻⁶; mit Himmel vor dem Filter (FNRGF) Himmel, σ, ε ≤ 10⁻³ relativ, Ergebnis 99 % ≤ 10⁻⁶ |

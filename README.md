@@ -107,6 +107,7 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
 - Leistung messen (v2.24): `python scripts/leistung.py --selbsttest [Ordner]` (Messmodul) und
   `node tests/tool_v224.js ORDNER` (Testbilder `--gleich`; Prüfsumme unverändert, ergebnis/leistung/<Zeit>/ geschrieben).
 - Lichter-Knie (v2.25): `node tests/tool_knie.js [URL] [Ordner]`, dann `python vollaufloesung/tests/knie_test.py [Ordner]`
+- Protuberanzen-Struktur (v2.26): `node tests/tool_struktur.js [URL] [Ordner]`, dann `python vollaufloesung/tests/struktur_test.py [Ordner]`
   (neue Sitzung an, altes JSON aus und gleiches Bild, Begrenzung beim Laden, GPU = CPU, Tool = Skript).
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.

@@ -4,13 +4,13 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.25';
+const VERSION='2.26';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
   moon:{cx:0,cy:0,r:100,q:1,phi:0,ok:false,src:''},sun:{dx:0,dy:0},hdr:null,prof:null,needAuto:false,msg:'',color:null,calib:null,
   side:{},series:[],cur:0,useSeries:false,perSeries:7,combMode:'mean',srcInfo:null,
-  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0.009,ks:4.5,gam:0.8,alpha:0.4,himmel:0.6,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true,filterArt:'fnrgf',filterStaerke:0.55,filterOrdnung:12,filterDetail:2,protSchutz:true,himmelVorFilter:false,serienKappa:3,knie:true,knieK:0.9,knieW:14}};
+  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0.009,ks:4.5,gam:0.8,alpha:0.4,himmel:0.6,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true,filterArt:'fnrgf',filterStaerke:0.55,filterOrdnung:12,filterDetail:2,protSchutz:true,himmelVorFilter:false,serienKappa:3,knie:true,knieK:0.9,knieW:14,struktur:true,strukturA:1,strukturLuft:0.4}};
 /* Entwicklungs-Standard ab v2.16 = Christians Einstellung vom 10.12.2026 (Serie 9380–9386); EV setzt beim Laden die Auto-Belichtung. */
 window.__S=S;
 const DEFP=JSON.parse(JSON.stringify(S.p));/* Standardwerte für das Handbuch */
@@ -1462,9 +1462,51 @@ function kneeCurve(m,k,W){
   const c=(1-k)*(W-k)/(W-1),f=k+(m-k)/(1+(m-k)/c);
   return f<1?f:1;
 }
+/* Protuberanzen-Struktur (v2.26, gleiche Rechnung wie vollaufloesung/prot_struktur.py, dort ausführlich begründet):
+   S = ln m_lin − G_σ(ln m_lin) (hellster Kanal nach Himmel, vor Verstärkung), Maske P = R/G > 3,25 (ungefiltert, ≙
+   smoothstep(2,5; 4) > 0,5) und R < Mondabstand < 1,5 R, um den Rand e verkleinert (Kreuz-Erosion), mit f weich
+   ausgeblendet; Faktor exp(m·(a·S − h)) für alle Kanäle nach dem Knie, über 1 durch max geteilt. Längen in R (ungerundet,
+   bezogen auf R = 431,9 px voll). Gerechnet im Kasten Mond ± 1,6 R. Zwischenspeicher: m und S hängen nur von den
+   linearen Daten, dem Himmel und dem Mond ab; Stärke und Luft skalieren nur (QA B5). */
+const STR={SIG:3/431.9,RG:2/431.9,RAND:6/431.9,FEDER:6/431.9,RGS:3.25,RMAX:1.5,KASTEN:1.6,BODEN:1e-9};
+function erodeX(p,w,h,n){/* n Schritte Kreuz-Erosion, außerhalb 0 (wie scipy binary_erosion iterations=n) */
+  for(let k=0;k<n;k++){const q=new Uint8Array(w*h);
+    for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;q[i]=p[i]&p[i-1]&p[i+1]&p[i-w]&p[i+w]}p=q}
+  return p;
+}
+function strukturKarte(hd){
+  /* setzt das Lichter-Knie voraus: ohne Knie liegt die Protuberanz flach am Kanal-Clip, die Ebene hätte keine Basis */
+  if(!S.p.struktur||!S.p.knie||!S.moon.ok||!hd||!S.hdrLin||hd.s!==S.hdrLin.s)return null;
+  const sc=hd.s,w=hd.w,h=hd.h,R=S.moon.r/sc,cx=S.moon.cx/sc,cy=S.moon.cy/sc,sk=skyRGB(),M=S.moon;
+  const key=[sk.join(','),M.cx,M.cy,M.r,M.q,M.phi,sc].join('|'),C=S.strCache;
+  if(C&&C.rgb===hd.rgb&&C.lin===S.hdrLin.rgb&&C.key===key)return C;
+  const t0=performance.now();
+  const x0=Math.max(0,Math.floor(cx-STR.KASTEN*R)),x1=Math.min(w,Math.ceil(cx+STR.KASTEN*R)+1);
+  const y0=Math.max(0,Math.floor(cy-STR.KASTEN*R)),y1=Math.min(h,Math.ceil(cy+STR.KASTEN*R)+1);
+  const bw=x1-x0,bh=y1-y0,n=bw*bh,lm=new Float32Array(n),cR=new Float32Array(n),cG=new Float32Array(n),lin=S.hdrLin.rgb,src=hd.rgb,md=moonMetric(sc);
+  for(let y=0;y<bh;y++)for(let x=0;x<bw;x++){const j=y*bw+x,o=((y+y0)*w+x+x0)*3;
+    lm[j]=Math.log(Math.max(Math.max(src[o]-sk[0],src[o+1]-sk[1],src[o+2]-sk[2]),STR.BODEN));cR[j]=lin[o];cG[j]=lin[o+1]}
+  const g=kfGauss(lm,bw,bh,STR.SIG*R),Sm=new Float32Array(n);for(let j=0;j<n;j++)Sm[j]=lm[j]-g[j];
+  const gR=kfGauss(cR,bw,bh,STR.RG*R),gG=kfGauss(cG,bw,bh,STR.RG*R),P=new Uint8Array(n),D=new Float32Array(n);
+  for(let y=0;y<bh;y++)for(let x=0;x<bw;x++){const j=y*bw+x,d=md(x+x0,y+y0);D[j]=d;P[j]=(gR[j]/Math.max(gG[j],STR.BODEN)>STR.RGS&&d>R&&d<STR.RMAX*R)?1:0}
+  const Pe=erodeX(P,bw,bh,Math.round(STR.RAND*R)),Pf=new Float32Array(n);for(let j=0;j<n;j++)Pf[j]=Pe[j];
+  const fe=kfGauss(Pf,bw,bh,STR.FEDER*R),su=kfGauss(Pf,bw,bh,STR.RAND*R),m=new Float32Array(n);let nm=0;
+  for(let j=0;j<n;j++){const v=(Pe[j]||su[j]>0.01)&&D[j]>R?clamp(fe[j],0,1):0;m[j]=v;if(v>0)nm++}
+  S.strCache={rgb:hd.rgb,lin:S.hdrLin.rgb,key,x0,y0,bw,bh,m,S:Sm,n:nm,ms:Math.round(performance.now()-t0),grob:STR.SIG*R<1};
+  if(S.strCache.grob)status('Protuberanzen-Struktur: σ = '+(STR.SIG*R).toFixed(2)+' Arbeitspixel, erst ab RAW halbe Größe aussagekräftig.');
+  return S.strCache;
+}
+/* ln-Faktor m·(a·S − h) für die aktuelle Stärke/Luft (außerhalb der Maske 0) */
+function strukturLF(C){
+  const a=clamp(S.p.strukturA,0,2),hh=clamp(S.p.strukturLuft,0,0.6),n=C.m.length,lf=new Float32Array(n);
+  for(let j=0;j<n;j++){const v=C.m[j];if(v>0)lf[j]=v*(a*C.S[j]-hh)}
+  return lf;
+}
 function toneRGB(rgb,w,h,sc,bits,opts={}){
   const p=S.p,G=Math.pow(2,p.ev),bp=p.bp,sat=p.sat,knie=!!p.knie,kk=p.knieK,kw=p.knieW;
   const NL=4096,ymax=8,lut=toneLUT(p);
+  /* Strukturebene nur für Ergebnis und Export (opts.struktur = Karte aus strukturKarte), nicht für Einzelbilder */
+  const SC=opts.struktur||null,lf=SC?strukturLF(SC):null,sx0=SC?SC.x0:0,sy0=SC?SC.y0:0,sbw=SC?SC.bw:0,sbh=SC?SC.bh:0;
   const gl=opts.noGain?null:gainLUT(),pr=S.prof,[skR,skG,skB]=skyRGB();
   const sn=sunC(),scx=sn.x/sc,scy=sn.y/sc;
   const cx=S.moon.cx/sc,cy=S.moon.cy/sc,R=S.moon.r/sc,black=$('#black').checked,m0=R-1/sc,m1=R,md=moonMetric(sc);
@@ -1487,6 +1529,7 @@ function toneRGB(rgb,w,h,sc,bits,opts={}){
         else{R2=f*Math.pow(Math.max(r,0)/Y0,sat);G2=f*Math.pow(Math.max(g,0)/Y0,sat);B2=f*Math.pow(Math.max(bl,0)/Y0,sat)}
       }else{R2=G2=B2=f}
       if(knie){const m=Math.max(R2,G2,B2);if(m>kk){const s_=kneeCurve(m,kk,kw)/m;R2*=s_;G2*=s_;B2*=s_}}
+      if(lf){const xx=x-sx0,yy=y-sy0;if(xx>=0&&yy>=0&&xx<sbw&&yy<sbh){const e=lf[yy*sbw+xx];if(e!==0){const ex=Math.exp(e);R2*=ex;G2*=ex;B2*=ex;const m=Math.max(R2,G2,B2);if(m>1){R2/=m;G2/=m;B2/=m}}}}
       if(black&&Math.abs(dx)<R+3&&Math.abs(dy)<R+3){const m=sstep(m0,m1,md(x,y));R2*=m;G2*=m;B2*=m}
       if(bits===8){const q=(y*w+x)*4;outA[q]=clamp(R2,0,1)*255;outA[q+1]=clamp(G2,0,1)*255;outA[q+2]=clamp(B2,0,1)*255;outA[q+3]=255}
       else{outA[o]=clamp(R2,0,1)*mx+0.5;outA[o+1]=clamp(G2,0,1)*mx+0.5;outA[o+2]=clamp(B2,0,1)*mx+0.5}
@@ -1760,7 +1803,7 @@ function rampFrame(i,sc){
     const yl=lumAt(al,p);valid[y*w+x]=(al[p+3]>0.5&&yl>S.p.lo*1.5&&al[p+4]<S.p.hi*0.95)?1:0}
   return {w,h,rgb:out,valid};
 }
-function resultRGBA(){const hd=S.hdr;return toneRGB(hd.rgb,hd.w,hd.h,hd.s,8)}
+function resultRGBA(){const hd=S.hdr;return toneRGB(hd.rgb,hd.w,hd.h,hd.s,8,{struktur:strukturKarte(hd)})}
 async function renderAsync(){
   let pre=null;
   if(S.hdr&&(S.view==='result'||S.view==='weights')&&gpuUse()){try{pre=await gpuTone(S.hdr)}catch(e){gpuFail(e)}}
@@ -2089,12 +2132,14 @@ struct T{ W:u32,H:u32,glN:u32,black:u32,
   R:f32,m0:f32,cphi:f32,sphi:f32,
   iq:f32,useGain:u32,skyR:f32,skyG:f32,
   skyB:f32,knie:u32,knieK:f32,knieW:f32,
-  ks:f32,ias:f32,ig:f32,pad1:u32 };
+  ks:f32,ias:f32,ig:f32,st:u32,
+  sx0:u32,sy0:u32,sbw:u32,sbh:u32 };
 @group(0) @binding(0) var<uniform> t:T;
 @group(0) @binding(1) var<storage,read> hdr:array<f32>;
 @group(0) @binding(2) var<storage,read> lut:array<f32>;
 @group(0) @binding(3) var<storage,read> gl:array<f32>;
 @group(0) @binding(4) var<storage,read_write> outP:array<u32>;
+@group(0) @binding(5) var<storage,read> lfS:array<f32>;
 @compute @workgroup_size(16,16)
 fn main(@builtin(global_invocation_id) g:vec3<u32>){
   if(g.x>=t.W||g.y>=t.H){return;}
@@ -2109,6 +2154,8 @@ fn main(@builtin(global_invocation_id) g:vec3<u32>){
   let Y0=Y+t.bp;
   if(Y0>1e-20){ if(t.sat==1.0){ o2=f*c/Y0; } else { o2=f*pow(max(c,vec3<f32>(0.0))/Y0,vec3<f32>(t.sat)); } }
   if(t.knie==1u){ let m=max(o2.r,max(o2.g,o2.b)); let k=t.knieK; if(m>k){ let cc=(1.0-k)*(t.knieW-k)/(t.knieW-1.0); let fm=min(k+(m-k)/(1.0+(m-k)/cc),1.0); o2*=fm/m; } }
+  if(t.st==1u&&g.x>=t.sx0&&g.y>=t.sy0&&g.x<t.sx0+t.sbw&&g.y<t.sy0+t.sbh){ let e=lfS[(g.y-t.sy0)*t.sbw+(g.x-t.sx0)];
+    if(e!=0.0){ o2*=exp(e); let m=max(o2.r,max(o2.g,o2.b)); if(m>1.0){o2/=m;} } }
   if(t.black==1u){
     let dx=x-t.cx; let dy=y-t.cy;
     if(abs(dx)<t.R+3.0&&abs(dy)<t.R+3.0){ let u=dx*t.cphi+dy*t.sphi; let v=(-dx*t.sphi+dy*t.cphi)*t.iq; o2*=sstep(t.m0,t.R,sqrt(u*u+v*v)); }
@@ -2128,7 +2175,7 @@ async function gpuInit(){
     const tex=(b,view)=>({binding:b,visibility:GPUShaderStage.COMPUTE,texture:{sampleType:'unfilterable-float',viewDimension:view}});
     const buf=(b,type)=>({binding:b,visibility:GPUShaderStage.COMPUTE,buffer:{type}});
     const mL=dev.createBindGroupLayout({entries:[buf(0,'uniform'),tex(1,'2d-array'),tex(2,'2d-array'),tex(3,'2d-array'),buf(4,'storage'),buf(5,'storage')]});
-    const tL=dev.createBindGroupLayout({entries:[buf(0,'uniform'),buf(1,'read-only-storage'),buf(2,'read-only-storage'),buf(3,'read-only-storage'),buf(4,'storage')]});
+    const tL=dev.createBindGroupLayout({entries:[buf(0,'uniform'),buf(1,'read-only-storage'),buf(2,'read-only-storage'),buf(3,'read-only-storage'),buf(4,'storage'),buf(5,'read-only-storage')]});
     const mk=async(code,layout)=>{const mod=dev.createShaderModule({code});const ci=await mod.getCompilationInfo();const er=ci.messages.filter(m=>m.type==='error');if(er.length)throw new Error('Shader: '+er.map(m=>m.lineNum+': '+m.message).join('; '));
       return dev.createComputePipelineAsync({layout:dev.createPipelineLayout({bindGroupLayouts:[layout]}),compute:{module:mod,entryPoint:'main'}})};
     GPU.mergePL=await mk(WGSL_MERGE,mL);GPU.tonePL=await mk(WGSL_TONE,tL);GPU.mL=mL;GPU.tL=tL;
@@ -2224,19 +2271,22 @@ async function gpuTone(hd){
   if(GPU.hdrSrc!==hd.rgb){dev.queue.writeBuffer(GPU.hdrBuf,0,hd.rgb);GPU.hdrSrc=hd.rgb}
   const p=S.p,lut=toneLUT(p);
   const gl=gainLUT(),pr=S.prof,sn=sunC(),M=S.moon,q=M.q||1,ph=(M.phi||0)*Math.PI/180,R=M.r/sc;
-  const ab=new ArrayBuffer(112),u=new Uint32Array(ab),f=new Float32Array(ab);
+  const ab=new ArrayBuffer(128),u=new Uint32Array(ab),f=new Float32Array(ab);
   u[0]=w;u[1]=h;u[2]=gl?gl.length-1:0;u[3]=$('#black').checked?1:0;
   f[4]=Math.pow(2,p.ev);f[5]=p.bp;f[6]=p.sat;f[7]=pr?1/pr.bw:0;
   f[8]=sn.x/sc;f[9]=sn.y/sc;f[10]=M.cx/sc;f[11]=M.cy/sc;f[12]=R;f[13]=R-1/sc;f[14]=Math.cos(ph);f[15]=Math.sin(ph);f[16]=1/q;u[17]=gl?1:0;{const sk=skyRGB();f[18]=sk[0];f[19]=sk[1];f[20]=sk[2]}u[21]=p.knie?1:0;f[22]=p.knieK;f[23]=p.knieW;f[24]=p.ks;f[25]=p.ks>0.001?1/Math.asinh(p.ks):0;f[26]=1/p.gam;
-  const ub=dev.createBuffer({size:112,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});dev.queue.writeBuffer(ub,0,ab);
+  /* Protuberanzen-Struktur: ln-Faktor auf der CPU (Karte zwischengespeichert), GPU wendet ihn nur an */
+  const SC=strukturKarte(hd),lfA=SC?strukturLF(SC):null;u[27]=lfA?1:0;if(SC){u[28]=SC.x0;u[29]=SC.y0;u[30]=SC.bw;u[31]=SC.bh}
+  const ub=dev.createBuffer({size:128,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});dev.queue.writeBuffer(ub,0,ab);
+  let sb=GPU.dummy;if(lfA){sb=dev.createBuffer({size:Math.max(16,lfA.byteLength),usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});dev.queue.writeBuffer(sb,0,lfA)}
   const lb=dev.createBuffer({size:lut.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});dev.queue.writeBuffer(lb,0,lut);
   let gb=GPU.dummy;if(gl){gb=dev.createBuffer({size:Math.max(16,gl.byteLength),usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});dev.queue.writeBuffer(gb,0,gl)}
   const ob=dev.createBuffer({size:P*4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
-  const bg=dev.createBindGroup({layout:GPU.tL,entries:[{binding:0,resource:{buffer:ub}},{binding:1,resource:{buffer:GPU.hdrBuf,size:P*12}},{binding:2,resource:{buffer:lb}},{binding:3,resource:{buffer:gb}},{binding:4,resource:{buffer:ob}}]});
+  const bg=dev.createBindGroup({layout:GPU.tL,entries:[{binding:0,resource:{buffer:ub}},{binding:1,resource:{buffer:GPU.hdrBuf,size:P*12}},{binding:2,resource:{buffer:lb}},{binding:3,resource:{buffer:gb}},{binding:4,resource:{buffer:ob}},{binding:5,resource:{buffer:sb}}]});
   const ce=dev.createCommandEncoder(),pass=ce.beginComputePass();pass.setPipeline(GPU.tonePL);pass.setBindGroup(0,bg);pass.dispatchWorkgroups(Math.ceil(w/16),Math.ceil(h/16));pass.end();
   dev.queue.submit([ce.finish()]);
   const out=await gpuRead(ob,P*4);
-  ub.destroy();lb.destroy();ob.destroy();if(gb!==GPU.dummy)gb.destroy();
+  ub.destroy();lb.destroy();ob.destroy();if(gb!==GPU.dummy)gb.destroy();if(sb!==GPU.dummy)sb.destroy();
   return new Uint8ClampedArray(out);
 }
 
@@ -2252,7 +2302,7 @@ const SPECS={
    {k:'sdx',l:'Sonnenmitte Δx',min:-30,max:30,fs:0.01,sun:'dx',u:'px',tone:1},{k:'sdy',l:'Sonnenmitte Δy',min:-30,max:30,fs:0.01,sun:'dy',u:'px',tone:1}],
  filter:[{k:'filterStaerke',l:'Filter-Stärke',min:0,max:1,fs:0.01,filt:1},{k:'filterOrdnung',l:'FNRGF-Ordnung',min:1,max:16,fs:1,filt:1},{k:'filterDetail',l:'Hochpass-Detail',min:0.5,max:4,fs:0.01,filt:1}],
  merge:[{k:'lo',l:'Schwarzschwelle',min:0.001,max:0.03,fs:0.01,m:100,u:'%'},{k:'hi',l:'Sättigungsgrenze',min:0.6,max:1,fs:0.01,m:100,u:'%'},{k:'k',l:'Gewicht lang',min:0,max:2,fs:0.01},{k:'d0',l:'Übergang ab',min:0,max:1.5,fs:0.005,u:'R'},{k:'d1',l:'Übergang bis',min:0.02,max:2,fs:0.005,u:'R'},{k:'serienKappa',l:'Kappa (Serien)',min:2,max:5,fs:0.1,u:'σ'}],
- tone:[{k:'ev',l:'Belichtung',min:-20,max:10,fs:0.01,u:'EV',tone:1},{k:'himmel',l:'Himmel abziehen',min:0,max:1.5,fs:0.01,tone:1},{k:'alpha',l:'Radialausgleich',min:0,max:1.5,fs:0.01,tone:1},{k:'ks',l:'Kompression',min:0.1,max:1000,fs:0.1,log:1,tone:1},{k:'gam',l:'Gamma',min:0.3,max:1.5,fs:0.01,tone:1},{k:'bp',l:'Schwarzpunkt',min:0,max:0.2,fs:0.0005,tone:1},{k:'sat',l:'Farbsättigung',min:0,max:2.5,fs:0.01,tone:1},{k:'knieK',l:'Knie ab',min:0.8,max:0.98,fs:0.01,tone:1,grenze:1},{k:'knieW',l:'Knie Weißpunkt',min:4,max:30,fs:0.1,tone:1,grenze:1}]
+ tone:[{k:'ev',l:'Belichtung',min:-20,max:10,fs:0.01,u:'EV',tone:1},{k:'himmel',l:'Himmel abziehen',min:0,max:1.5,fs:0.01,tone:1},{k:'alpha',l:'Radialausgleich',min:0,max:1.5,fs:0.01,tone:1},{k:'ks',l:'Kompression',min:0.1,max:1000,fs:0.1,log:1,tone:1},{k:'gam',l:'Gamma',min:0.3,max:1.5,fs:0.01,tone:1},{k:'bp',l:'Schwarzpunkt',min:0,max:0.2,fs:0.0005,tone:1},{k:'sat',l:'Farbsättigung',min:0,max:2.5,fs:0.01,tone:1},{k:'knieK',l:'Knie ab',min:0.8,max:0.98,fs:0.01,tone:1,grenze:1},{k:'knieW',l:'Knie Weißpunkt',min:4,max:30,fs:0.1,tone:1,grenze:1},{k:'strukturA',l:'Prot.-Struktur',min:0,max:2,fs:0.01,tone:1,grenze:1},{k:'strukturLuft',l:'Prot.-Luft',min:0,max:0.6,fs:0.01,tone:1,grenze:1}]
 };
 const sliders={};
 function buildSliders(){
@@ -2303,6 +2353,8 @@ const HELPP={
  bp:['Schwarzpunkt nach dem Radialausgleich, in linearen Einheiten.','Schneidet alles darunter ab. Mit „Himmel abziehen“ meist 0–0,01; große Werte machen den Übergang zum Hintergrund hart.'],
  knieK:['Lichter-Knie (Schalter „Lichter-Knie“): Einsatzpunkt im hellsten Kanal, darunter bleibt alles unverändert.','Darüber werden die drei Kanäle gemeinsam gestaucht (Farbton bleibt), bis zum Weißpunkt. 0,9 = Korona praktisch unverändert; kleiner = mehr Raum für Protuberanzen, hellt aber den hellen Koronarand etwas ab. Standard in neuen Sitzungen: an; ältere JSON: aus.'],
  knieW:['Lichter-Knie: Wert des hellsten Kanals (fortgesetzte Tonkurve), der genau Weiß wird.','Fest, nicht das Bildmaximum: Vorschau = Export. Protuberanzen erreichen bei ks 7, γ 0,65, Sättigung 1,2 ≈ 7–13; darüber wird farbtonerhaltend begrenzt. Im PNG (8 Bit) liegen 0,9–1 auf ≈ 25 Stufen (Bänder möglich), zur Weiterbearbeitung TIFF 16 nehmen.'],
+ strukturA:['Protuberanzen-Struktur (Schalter „Prot.-Struktur“): Stärke der Innenstruktur der Protuberanzen, nur Helligkeit, Farbton bleibt. Wirkt nur mit „Lichter-Knie“.','Wirkt in der roten Maske (R/G > 3,25 bis 1,5 R), um 0,014 R verkleinert und weich ausgeblendet, nach dem Lichter-Knie. 1 = Rohstruktur (≈ 0,6 EV sichtbar), > 1,5 fleckig. Um den Kern bleibt ein heller Rand von ≈ 0,014 R (gewollt: dort entstünde sonst ein dunkler Umriss). Kleine Protuberanzen (schmaler als ≈ 0,03 R) bekommen nur das Knie. σ = 0,007 R: in 1400 px unter 1 Arbeitspixel, aussagekräftig erst ab RAW halbe Größe. Standard in neuen Sitzungen: an; ältere JSON: aus.'],
+ strukturLuft:['Protuberanzen-Struktur: Luft, dunkelt den Kern um diesen Wert (ln) ab.','Ohne Luft liegt die Protuberanz nach dem Knie am Weiß und die Struktur könnte nur abdunkeln. 0,3–0,5 typisch, 0 = keine Abdunklung.'],
  sat:['Farbsättigung.','1 = gemessene Farbe, 0 = grau. Korona ist fast weiß, Protuberanzen rot.'],
  filterStaerke:['Anteil des Korona-Filters.','0 = aus, 1 = voll. NRGF/FNRGF wirken stark, 0,2–0,5 oft natürlicher.'],
  filterOrdnung:['FNRGF: höchste Fourier-Ordnung der Winkelabhängigkeit.','Größer = feinere Strahlen angepasst und hervorgehoben, aber mehr Rauschen. 6–10 typisch.'],
@@ -2454,6 +2506,7 @@ $('#fitmoon').addEventListener('click',async()=>{if(S.busy)return;status('Mond s
 $('#ellipse').addEventListener('change',()=>$('#fitmoon').click());
 $('#protschutz').addEventListener('change',e=>{S.p.protSchutz=e.target.checked;if(S.p.filterArt!=='aus')request('filter',1);histWhenIdle('Protuberanzen schützen: '+(e.target.checked?'an':'aus'))});
 $('#knie').addEventListener('change',e=>{S.p.knie=e.target.checked;request('tone',1);histWhenIdle('Lichter-Knie: '+(e.target.checked?'an':'aus'))});
+$('#struktur').addEventListener('change',e=>{S.p.struktur=e.target.checked;request('tone',1);histWhenIdle('Prot.-Struktur: '+(e.target.checked?'an':'aus'))});
 $('#himmelvor').addEventListener('change',e=>{S.p.himmelVorFilter=e.target.checked;if(S.p.filterArt!=='aus')request('filter',1);histWhenIdle('Himmel vor dem Filter: '+(e.target.checked?'an':'aus'))});
 $('#protshow').addEventListener('change',()=>request('tone',1));
 $('#filterart').addEventListener('change',e=>{S.p.filterArt=e.target.value;request('filter',1);histWhenIdle('Korona-Filter: '+e.target.selectedOptions[0].textContent)});
@@ -2520,11 +2573,11 @@ async function pngWithText(blob,pairs){
 }
 function fullHDR(){if(!S.hdr)return null;if(S.hdr.s!==1){doMerge(1)}return S.hdr}
 $('#exppng').addEventListener('click',()=>{
-  const hd=fullHDR();if(!hd)return;const rgba=toneRGB(hd.rgb,hd.w,hd.h,1,8);
+  const hd=fullHDR();if(!hd)return;const rgba=toneRGB(hd.rgb,hd.w,hd.h,1,8,{struktur:strukturKarte(hd)});
   const c=document.createElement('canvas');c.width=hd.w;c.height=hd.h;c.getContext('2d').putImageData(new ImageData(rgba,hd.w,hd.h),0,0);
   c.toBlob(async b=>blobSave(await pngWithText(b,[['Description',asciiJSON(infoJSON('PNG'))],['Software','Finsternis-Fusion '+VERSION]]),'finsternis-fusion.png'),'image/png');
 });
-$('#exptif').addEventListener('click',()=>{const hd=fullHDR();if(!hd)return;blobSave(writeTIFF(hd.w,hd.h,toneRGB(hd.rgb,hd.w,hd.h,1,16),16,asciiJSON(infoJSON('TIFF 16'))),'finsternis-fusion.tif')});
+$('#exptif').addEventListener('click',()=>{const hd=fullHDR();if(!hd)return;blobSave(writeTIFF(hd.w,hd.h,toneRGB(hd.rgb,hd.w,hd.h,1,16,{struktur:strukturKarte(hd)}),16,asciiJSON(infoJSON('TIFF 16'))),'finsternis-fusion.tif')});
 $('#exptif32').addEventListener('click',()=>{if(!fullHDR())return;const hd=S.hdrLin;/* linear, ohne Korona-Filter */blobSave(writeTIFF(hd.w,hd.h,hd.rgb,32,asciiJSON(infoJSON('TIFF 32 linear'))),'finsternis-fusion-linear.tif')});
 function paramsJSON(){
   const si=S.srcInfo||{w:S.srcW,h:S.srcH},fs=si.w/S.W,exf=exifExps();
@@ -2568,7 +2621,7 @@ function infoJSON(kind){
    gleicher Arbeitsauflösung, sonst sucht das Tool ihn selbst. Objektivprofil/Farbversatz wirken beim Dekodieren:
    bei Abweichung wird die Serie über den Schalter neu gelesen. */
 /* Schalter, die in neuen Sitzungen an sind, aber in älteren JSON fehlen: dort aus laden (gleiches Bild wie beim Export) */
-const NEU_AUS={knie:false};
+const NEU_AUS={knie:false,struktur:false};
 function applyJSON(j,name){
   if(!j||typeof j.parameter!=='object')throw new Error('kein Tool-JSON (Feld „parameter“ fehlt)');
   const p=j.parameter,notes=[],fehlt=[];
@@ -2582,7 +2635,7 @@ function applyJSON(j,name){
   S.json=j;j.__name=name;/* bleibt gemerkt: gilt auch für danach geladene Bilder (pipeline) */
   if(S.series.length>1&&Array.isArray(j.serien))S.series.forEach(s=>{const x=j.serien.find(q=>q.name===s.name);if(x)s.use=x.verwendet!==false});
   const bild=jsonBilder(j);
-  $('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#knie').checked=!!S.p.knie;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
+  $('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#knie').checked=!!S.p.knie;$('#struktur').checked=!!S.p.struktur;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
   for(const [id,k] of [['#objkorr','objKorr'],['#dispkorr','dispMessen'],['#wbmode','wbMode']]){
     const v=S.p[k];if(v===alt[k])continue;const e=$(id);S.p[k]=alt[k];if(e.type==='checkbox')e.checked=!!v;else e.value=v;e.dispatchEvent(new Event('change'))}
   syncSliders();setupGeoSliders();renderTable();
@@ -2773,7 +2826,7 @@ function histRestore(j){
     sn.ser.forEach((u,k)=>{if(S.series[k])S.series[k].use=u});
     S.useSeries=sn.useSeries&&S.series.some(s=>s.res);
     if(sn.fr.length===S.frames.length)S.frames.forEach((f,k)=>{const a=sn.fr[k];if(f.dx!==a[4]||f.dy!==a[5])f.dirty=true;[f.t,f.evc,f.zoneA,f.zoneB,f.dx,f.dy,f.em]=a});
-    $('#black').checked=sn.black;$('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#knie').checked=!!S.p.knie;$('#ellipse').checked=sn.ell;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
+    $('#black').checked=sn.black;$('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#knie').checked=!!S.p.knie;$('#struktur').checked=!!S.p.struktur;$('#ellipse').checked=sn.ell;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
     $('#seruse').checked=S.useSeries;$('#sermode').value=S.combMode;
     syncSliders();setupGeoSliders();renderTable();renderSeries();
     H.i=j;S.msg='Historie: '+e.label;

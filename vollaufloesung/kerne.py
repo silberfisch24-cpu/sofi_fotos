@@ -550,11 +550,13 @@ def knie_kurve(m, k, w):
 
 @njit(parallel=True, cache=True)
 def tone(rgb, G, bp, ks, gam, sat, gl, ibw, scx, scy, cx, cy, R, feather, black, cphi, sphi, iq, out16, sky,
-         knie=False, knie_k=0.9, knie_w=14.0):
+         knie=False, knie_k=0.9, knie_w=14.0, lf=None, lx0=0, ly0=0):
     # sky: Himmel je Kanal (linear, Länge 3) vor der Verstärkung abziehen, wie toneRGB im Tool ab v2.13
     # knie (Skript 1.11 / Tool 2.25, Standard aus): Tonkurve über Y = 1 hinaus fortsetzen (sonst flach weiß) und danach
     # alle drei Kanäle mit demselben Faktor knie_kurve(m)/m stauchen, m = max(R, G, B) -> Farbton und Sättigung bleiben,
     # unter knie_k unverändert. Aus: Rechenweg wie bis 1.10 (pixelgleich).
+    # lf (Skript 1.12 / Tool 2.26, Protuberanzen-Struktur, prot_struktur.py): ln-Faktor im Kasten ab (lx0, ly0), nach dem
+    # Knie auf alle Kanäle; über 1 farbtonerhaltend durch max geteilt. Nur wo lf != 0, sonst unverändert (pixelgleich).
     H, W, _ = rgb.shape
     NL = 4096; ymax = 8.0
     lut = np.empty(NL + 2)
@@ -608,6 +610,14 @@ def tone(rgb, G, bp, ks, gam, sat, gl, ibw, scx, scy, cx, cy, R, feather, black,
                 if m > knie_k:
                     s_ = knie_kurve(m, knie_k, knie_w) / m
                     R2 *= s_; G2 *= s_; B2 *= s_
+            if lf is not None:
+                yy = y - ly0; xx = x - lx0
+                if 0 <= yy < lf.shape[0] and 0 <= xx < lf.shape[1] and lf[yy, xx] != 0:
+                    e = math.exp(lf[yy, xx])
+                    R2 *= e; G2 *= e; B2 *= e
+                    m = max(R2, G2, B2)
+                    if m > 1.0:
+                        R2 /= m; G2 /= m; B2 /= m
             dx = x - cx
             if black and abs(dx) < R + 3 + feather and abs(dy) < R + 3 + feather:
                 m = sstep(m0, m1, moon_dist(x, y, cx, cy, cphi, sphi, iq))
