@@ -323,11 +323,15 @@ def _median_n(t, n):
 
 
 @njit(inline='always', cache=True)
-def _gather(rB, ser, cov, mcx, mcy, mcr, yy, x, y, d0, offs, vals, Ys, ids):
+def _gather(rB, ser, cov, mcx, mcy, mcr, yy, x, y, d0, offs, vals, Ys, ids, yd, use_yd):
     """Werte eines Pixels sammeln wie in combine_block: Referenz (Zone B) + Serien mit Abdeckung außerhalb ihres
-    Mondkreises. Ys = Luminanz minus additiver Serien-Versatz (nur für die Entscheidung)."""
+    Mondkreises. Ys = Luminanz minus additiver Serien-Versatz (nur für die Entscheidung).
+    use_yd (Skript 1.15, kappaArbeitspixel): Entscheidungs-Luminanz aus yd[Quelle, yy, x] (Kastenmittel im
+    Arbeitspixel-Maßstab) statt aus dem Pixel; gemittelt werden weiter die ungeglätteten RGB."""
     vals[0] = rB[yy, x, 0]; vals[1] = rB[yy, x, 1]; vals[2] = rB[yy, x, 2]
     Ys[0] = 0.2126 * vals[0] + 0.7152 * vals[1] + 0.0722 * vals[2] - offs[0]
+    if use_yd and math.isfinite(yd[0, yy, x]):     # ohne gültigen Kastenwert: Pixel wie bisher
+        Ys[0] = yd[0, yy, x] - offs[0]
     ids[0] = 0
     cnt = 1
     for s in range(ser.shape[0]):
@@ -338,13 +342,15 @@ def _gather(rB, ser, cov, mcx, mcy, mcr, yy, x, y, d0, offs, vals, Ys, ids):
         r = ser[s, yy, x, 0]; g = ser[s, yy, x, 1]; b = ser[s, yy, x, 2]
         vals[cnt * 3] = r; vals[cnt * 3 + 1] = g; vals[cnt * 3 + 2] = b
         Ys[cnt] = 0.2126 * r + 0.7152 * g + 0.0722 * b - offs[s + 1]
+        if use_yd and math.isfinite(yd[s + 1, yy, x]):
+            Ys[cnt] = yd[s + 1, yy, x] - offs[s + 1]
         ids[cnt] = s + 1
         cnt += 1
     return cnt
 
 
 @njit(parallel=True, cache=True)
-def kappa_mad_block(sraw, rB, ser, cov, mcx, mcy, mcr, y_off, d0, d1, cx, cy, R, cphi, sphi, iq, offs, cn):
+def kappa_mad_block(sraw, rB, ser, cov, mcx, mcy, mcr, y_off, d0, d1, cx, cy, R, cphi, sphi, iq, offs, cn, yd, use_yd):
     """Pass 1: je Pixel in Zone B s = c(n)·MAD der versatzbereinigten Luminanzen; NaN, wenn n < 3 oder außerhalb."""
     bh, W, _ = rB.shape
     ns = ser.shape[0]
@@ -356,7 +362,7 @@ def kappa_mad_block(sraw, rB, ser, cov, mcx, mcy, mcr, y_off, d0, d1, cx, cy, R,
             d = (moon_dist(x, y, cx, cy, cphi, sphi, iq) - R) / R
             if sstep(d0, d1, d) <= 0:
                 continue
-            n = _gather(rB, ser, cov, mcx, mcy, mcr, yy, x, y, d0, offs, vals, Ys, ids)
+            n = _gather(rB, ser, cov, mcx, mcy, mcr, yy, x, y, d0, offs, vals, Ys, ids, yd, use_yd)
             if n < 3:
                 continue
             m = _median_n(Ys.copy(), n)
@@ -366,7 +372,7 @@ def kappa_mad_block(sraw, rB, ser, cov, mcx, mcy, mcr, y_off, d0, d1, cx, cy, R,
 
 
 @njit(parallel=True, cache=True)
-def kappa_block(out, rB, ser, cov, mcx, mcy, mcr, y_off, d0, d1, cx, cy, R, cphi, sphi, iq, offs, sig, kap, rej, tot):
+def kappa_block(out, rB, ser, cov, mcx, mcy, mcr, y_off, d0, d1, cx, cy, R, cphi, sphi, iq, offs, sig, kap, rej, tot, yd, use_yd):
     """Pass 2: Kappa-Sigma-Mittelung in Zone B. σ = gepoolte Karte sig (Kastenmittel von c(n)·MAD).
     Runde 1: Zentrum = Median, Runde 2: Zentrum = Mittel der Überlebenden aus Runde 1; verworfen wird, wer
     |Y − Versatz − Zentrum| > κ·σ. Bleiben weniger als ceil(n/2), zählen alle. Ergebnis = Mittel der Original-RGB
@@ -382,7 +388,7 @@ def kappa_block(out, rB, ser, cov, mcx, mcy, mcr, y_off, d0, d1, cx, cy, R, cphi
             bc = sstep(d0, d1, d)
             if bc <= 0:
                 continue
-            n = _gather(rB, ser, cov, mcx, mcy, mcr, yy, x, y, d0, offs, vals, Ys, ids)
+            n = _gather(rB, ser, cov, mcx, mcy, mcr, yy, x, y, d0, offs, vals, Ys, ids, yd, use_yd)
             if n < 2:
                 continue
             for q in range(n):
