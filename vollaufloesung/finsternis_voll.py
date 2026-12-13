@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-VERSION = '1.15'
+VERSION = '1.16'
 CLIP = 0.985
 RAWX = re.compile(r'\.(cr3|cr2|crw|dng|arw|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$', re.I)
 TIFX = re.compile(r'\.tiff?$', re.I)
@@ -1440,6 +1440,9 @@ def main():
     if raw_src and not q.get('halbeGroesse') and half:
         F = fs / 2
     log(f'Tool-Version {J.get("version")}, Arbeitsauflösung {J.get("arbeitsaufloesung")}, Faktor Arbeitspixel → Ausgabepixel {F:.4f}')
+    # Tool ab 2.33 hält beim Einstellen d1 ≥ d0 + 0,005 R; ältere/handbearbeitete JSON werden unverändert gerechnet
+    if p.get('d1', 1) < p.get('d0', 0) + 0.005:
+        log(f'  Hinweis: Übergang bis {p["d1"]:g} R ≤ ab {p["d0"]:g} R + 0,005: harter Übergang bei d0 (unverändert gerechnet).')
     to_full = lambda v: (v + 0.5) * F - 0.5
     ansicht = J.get('ansicht', {})
     ellipse = ansicht.get('abplattungErlaubt', True)

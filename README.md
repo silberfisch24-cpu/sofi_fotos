@@ -126,6 +126,11 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
   Test `node tests/tool_historie.js [tool/finsternis-fusion.html] [ALTE_HTML]` (mit alter HTML zusätzlich bitgleich-Prüfung).
 - Historie nach Import (v2.32): verzögerte Einträge aus der Zeit vor einem neuen Import (z. B. Beispieldaten beim Start)
   verfallen; Test `node tests/tool_historie_import.js [tool/finsternis-fusion.html] [ALTE_HTML]`.
+- Reglerbereiche (v2.33/Skript 1.16): Christians Werte vom 13.12. liegen etwa im mittleren Drittel. Schwarzschwelle
+  0,01–1 % (logarithmisch), Sättigungsgrenze 80–100 %, Übergang ab 0–0,09 R, bis 0,02–0,4 R, Schwarzpunkt 0–0,15,
+  FNRGF-Ordnung 1–28, Prot.-Luft 0–1,2; beim Einstellen bleibt d1 ≥ d0 + 0,005 R. Ältere JSON mit Werten außerhalb
+  laden unverändert (Meldung), Rechnung gleich. Test `node tests/tool_v233.js [tool/finsternis-fusion.html] [ALTE_HTML]`;
+  Korona Tool = Skript mit Ordnung 28: `node tests/tool_korona.js URL ORDNER 28`.
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 

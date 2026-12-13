@@ -64,7 +64,7 @@ const URL_=process.argv[2]||'http://127.0.0.1:8765/finsternis-fusion.html',OUT=p
     res.altAus=S.p.struktur===false&&!document.querySelector('#struktur').checked;
     const alt16=toneRGB(hd.rgb,hd.w,hd.h,sc,16,{struktur:strukturKarte(hd)});res.altGleich=sum(alt16)===sum(off16);
     /* (6) Grenzen */
-    const gj=JSON.parse(JSON.stringify(j));gj.parameter.strukturA=3;gj.parameter.strukturLuft=1;applyJSON(gj,'grenze.json');S.moon=mond;
+    const gj=JSON.parse(JSON.stringify(j));gj.parameter.strukturA=3;gj.parameter.strukturLuft=1.5;applyJSON(gj,'grenze.json');S.moon=mond;
     res.grenze={a:S.p.strukturA,h:S.p.strukturLuft,meldung:/begrenzt/.test(S.msg)};
     S.p.struktur=true;S.p.strukturA=1;S.p.strukturLuft=0.4;
     const enc=a=>{const u=new Uint8Array(a.buffer,a.byteOffset,a.byteLength);let s='';for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode.apply(null,u.subarray(i,i+32768));return btoa(s)};
@@ -93,7 +93,7 @@ const URL_=process.argv[2]||'http://127.0.0.1:8765/finsternis-fusion.html',OUT=p
   else{chk('GPU = CPU (Struktur an, 8 Bit)',r.gpuCpuAn<=1,`max ${r.gpuCpuAn} Stufen`);chk('GPU = CPU (Struktur aus, 8 Bit)',r.gpuCpuAus<=1,`max ${r.gpuCpuAus} Stufen`)}
   chk('JSON ohne Struktur-Schlüssel lädt „aus“',r.altAus,String(r.altAus));
   chk('… und ergibt dasselbe Bild wie „aus“',r.altGleich,String(r.altGleich));
-  chk('Stärke/Luft außerhalb werden begrenzt und gemeldet',r.grenze.a===2&&r.grenze.h===0.6&&r.grenze.meldung,JSON.stringify(r.grenze));
+  chk('Stärke/Luft außerhalb werden begrenzt und gemeldet',r.grenze.a===2&&r.grenze.h===1.2&&r.grenze.meldung,JSON.stringify(r.grenze));
   console.log('Karte: σ = '+r.karte.sigmaPx.toFixed(2)+' Arbeitspixel'+(r.karte.grob?' (Hinweis „erst ab RAW halbe Größe“ aktiv)':''));
   await b.close();
   console.log(ok.every(Boolean)?'ALLES OK':'FEHLER vorhanden');process.exit(ok.every(Boolean)?0:1);

@@ -208,7 +208,7 @@ Labor (σ 3, weich) bis 6·10⁻⁴. Bekannt: Um den Kern bleibt ein heller Rand
 Umriss); Protuberanzen schmaler als ≈ 2e bekommen nur das Knie; a > 1,5 wirkt fleckig. In 1400 px Arbeitsauflösung ist
 σ < 1 Pixel: dort nur grob (Karte gegen voll: Korrelation 0,88), aussagekräftig ab RAW halbe Größe (Korrelation 0,996,
 gleicher Umfang; Tool meldet das). Stärke beim Laden auf ≤ 2, Luft auf
-0…0,6 begrenzt (mit Meldung). Protokoll: `struktur`.
+0…1,2 begrenzt (mit Meldung; bis Skript 1.15: 0…0,6). Protokoll: `struktur`.
 
 | Filter | Rechnung | Einstellungen |
 |--------|----------|---------------|

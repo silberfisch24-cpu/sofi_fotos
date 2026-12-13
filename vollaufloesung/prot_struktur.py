@@ -38,12 +38,12 @@ RMAX = 1.5               # Maske nur bis 1,5 R
 KASTEN = 1.6             # Rechenkasten ± 1,6 R
 BODEN = 1e-9             # Boden für ln (Mondscheibe, Werte ≤ Himmel)
 A_MAX = 2.0              # QA: a beim Laden ≤ 2
-LUFT_MAX = 0.6           # QA: h 0 … 0,6
+LUFT_MAX = 1.2           # h 0 … 1,2 (Tool ab v2.33; bis v2.32: 0,6)
 
 
 def struktur_parameter(p, log=print):
     """Schalter „struktur“, Stärke „strukturA“, Luft „strukturLuft“ aus dem Tool-JSON. JSON ohne „struktur“ = aus
-    (ältere Exporte rechnen wie bisher). a auf 0 … 2 und h auf 0 … 0,6 begrenzt, mit Meldung."""
+    (ältere Exporte rechnen wie bisher). a auf 0 … 2 und h auf 0 … 1,2 begrenzt, mit Meldung."""
     an = bool(p.get('struktur', False))
     a = float(p.get('strukturA', 1.0)); h = float(p.get('strukturLuft', 0.4))
     a2 = min(max(a, 0.0), A_MAX); h2 = min(max(h, 0.0), LUFT_MAX)
