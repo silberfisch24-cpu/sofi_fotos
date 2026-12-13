@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.25';
+const VERSION='2.26';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -1511,7 +1511,24 @@ function autoEV(){
 }
 
 /* ---------- Serien ---------- */
-function lumLog(rgb,P){const L=new Float32Array(P);for(let i=0;i<P;i++){const y=0.2126*rgb[i*3]+0.7152*rgb[i*3+1]+0.0722*rgb[i*3+2];L[i]=y>1e-7?Math.log(y):NaN}return L}
+/* Für die Serien-Registrierung: Y linear mit Gauß σ = REG.SIG Arbeitspixel glätten, dann logarithmieren (etwa wie
+   smooth_for_registration im Skript mit σ = F Ausgabepixel; im Tool kommt die Flächenmittelung auf Arbeitsauflösung
+   dazu. Rand gespiegelt wie scipy „reflect“, Kern bis 4σ).
+   Ungeglättet hat die Varianz-Kostenfunktion mit bilinearer Abtastung Nebenminima in der Drehung, weil die
+   Interpolation das Rauschen je nach Subpixellage verschieden stark mittelt (18-Serien-Lauf 13.12.: Serie 5 und 7
+   −0,145° statt ≈ 0°, an den CR3 nachgestellt; geglättet ein einziges Minimum). Bis v2.25 ungeglättet. */
+function lumLogSmooth(rgb,W,H,sig){
+  const P=W*H,Y=new Float32Array(P);
+  for(let i=0;i<P;i++)Y[i]=0.2126*rgb[i*3]+0.7152*rgb[i*3+1]+0.0722*rgb[i*3+2];
+  if(!(sig>0)){for(let i=0;i<P;i++)Y[i]=Y[i]>1e-7?Math.log(Y[i]):NaN;return Y}   // σ 0: ungeglättet wie bis v2.25 (nur für Tests)
+  const T=new Float32Array(P),r=Math.ceil(4*sig),k=new Float32Array(2*r+1);
+  let ks=0;for(let i=-r;i<=r;i++){k[i+r]=Math.exp(-0.5*i*i/(sig*sig));ks+=k[i+r]}for(let i=0;i<k.length;i++)k[i]/=ks;
+  const refl=(i,n)=>{while(i<0||i>=n)i=i<0?-i-1:2*n-i-1;return i};
+  for(let y=0;y<H;y++){const o=y*W;for(let x=0;x<W;x++){let s=0;for(let j=-r;j<=r;j++)s+=k[j+r]*Y[o+refl(x+j,W)];T[o+x]=s}}
+  const L=new Float32Array(P);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){let s=0;for(let j=-r;j<=r;j++)s+=k[j+r]*T[refl(y+j,H)*W+x];L[y*W+x]=s>1e-7?Math.log(s):NaN}
+  return L;
+}
 function sampL(L,W,H,x,y){const x0=Math.floor(x),y0=Math.floor(y);if(x0<0||y0<0||x0>=W-1||y0>=H-1)return NaN;const fx=x-x0,fy=y-y0,i=y0*W+x0;
   return (L[i]*(1-fx)+L[i+1]*fx)*(1-fy)+(L[i+W]*(1-fx)+L[i+W+1]*fx)*fy}
 /* Serie (mov) auf Referenz ausrichten: q = Rot(th)·(p−c) + c + t, c = Mondmitte der Referenz.
@@ -1519,9 +1536,9 @@ function sampL(L,W,H,x,y){const x0=Math.floor(x),y0=Math.floor(y);if(x0<0||y0<0|
 /* Serien-Registrierung nur auf der inneren Korona: Ring REG.D0…REG.D1 Mondradien um beide Monde. Bis v2.11 1,15…4 R
    und Mond der Serie erst ab 1,12 R ausgeblendet: Die Mondkante (wandert zwischen den Serien gegen die Sonne) zog die
    Lösung um ≈ 1 px bzw. 0,1° mit; außerhalb ≈ 2,5 R bestimmen Rauschen und Himmelsverlauf die Kosten, nicht die Struktur. */
-const REG={D0:1.25,D1:2.5};
+const REG={D0:1.25,D1:2.5,SIG:1};
 function registerSeries(refRgb,refMoon,movRgb,movMoon){
-  const W=S.W,H=S.H,P=W*H,La=lumLog(refRgb,P),Lb=lumLog(movRgb,P),c={x:refMoon.cx,y:refMoon.cy};
+  const W=S.W,H=S.H,La=lumLogSmooth(refRgb,W,H,REG.SIG),Lb=lumLogSmooth(movRgb,W,H,REG.SIG),c={x:refMoon.cx,y:refMoon.cy};
   const all=[];
   for(let y=2;y<H-2;y++)for(let x=2;x<W-2;x++){const d=Math.hypot(x-c.x,y-c.y)/refMoon.r;if(d<REG.D0||d>REG.D1)continue;const l=La[y*W+x];if(isFinite(l))all.push(x,y,l)}
   const np=all.length/3;if(np<500)return null;
