@@ -124,6 +124,8 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
 - Historien-Vorschau (v2.31): Vorschau beim Überfahren in voller Arbeitsauflösung, deckungsgleich mit dem Hauptbild auch
   im Zoom; Speicherbudget 768 MB (RAW halb ≈ 23 Vorschauen à 32 MB, sonst 30), ältere Schritte kursiv ohne Vorschau.
   Test `node tests/tool_historie.js [tool/finsternis-fusion.html] [ALTE_HTML]` (mit alter HTML zusätzlich bitgleich-Prüfung).
+- Historie nach Import (v2.32): verzögerte Einträge aus der Zeit vor einem neuen Import (z. B. Beispieldaten beim Start)
+  verfallen; Test `node tests/tool_historie_import.js [tool/finsternis-fusion.html] [ALTE_HTML]`.
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 

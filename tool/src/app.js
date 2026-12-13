@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.31';
+const VERSION='2.32';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -2824,7 +2824,7 @@ addEventListener('drop',e=>{e.preventDefault();dragN=0;document.body.classList.r
 addEventListener('resize',()=>{layoutCanvas();drawOverlay()});
 
 /* ---------- Historie (wie Lightroom): jeder Bearbeitungsschritt, Klick springt hin, Maus darüber zeigt das Bild ---------- */
-const H={list:[],i:-1,restoring:false,pend:null,bytes:0};
+const H={list:[],i:-1,restoring:false,pend:null,bytes:0,gen:0};
 function histSnap(){
   return {p:{...S.p},moon:{...S.moon},sun:{...S.sun},ref:S.ref,useSeries:S.useSeries,combMode:S.combMode,ser:S.series.map(s=>!!s.use),
     fr:S.frames.map(f=>[f.t,f.evc,f.zoneA,f.zoneB,f.dx,f.dy,f.em]),black:$('#black').checked,ell:$('#ellipse').checked};
@@ -2832,7 +2832,7 @@ function histSnap(){
 function histKey(sn){return JSON.stringify(sn)}
 function histReset(label){
   for(const e of H.list)if(e.img&&e.img.close)e.img.close();
-  H.list=[];H.i=-1;H.bytes=0;histWhenIdle(label,true);
+  H.list=[];H.i=-1;H.bytes=0;H.gen++;histWhenIdle(label,true);
 }
 function histPush(label,force){
   if(H.restoring||!S.frames.length)return;
@@ -2846,8 +2846,12 @@ function histPush(label,force){
   H.pend=e;if(!job&&!S.busy&&S.hdr&&S.hdr.s===1&&S.view==='result')histThumb();
   renderHist();
 }
+/* Eintrag, sobald die Rechnung fertig ist. Kam inzwischen ein histReset (neuer Import, auch Beispieldaten beim Start),
+   verfällt der Eintrag: sein Stand existiert nicht mehr, und ohne diese Prüfung landeten zwei Import-Einträge in
+   zufälliger Reihenfolge in der Historie. */
 function histWhenIdle(label,force){
-  const go=()=>{if(S.busy||S.pipe||job||sched||running){setTimeout(go,60);return}histPush(label,force)};setTimeout(go,30);
+  const g=H.gen;
+  const go=()=>{if(S.busy||S.pipe||job||sched||running){setTimeout(go,60);return}if(g===H.gen)histPush(label,force)};setTimeout(go,30);
 }
 /* Vorschaubilder in voller Arbeitsauflösung (sonst passt das Überfahren bei großer Auflösung und Zoom nicht zum Hauptbild).
    Speicher: höchstens 30 Vorschauen und zusammen höchstens HIST_MB, die neuesten behalten; der aktive Schritt behält
