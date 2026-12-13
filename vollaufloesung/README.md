@@ -148,6 +148,12 @@ Grenzen der Korrektur:
 Am Rand steht auch die rote Chromosphäre. Sie ist echt und liegt nur auf einer Seite, der robuste Kreisfit
 gewichtet sie deshalb herunter.
 
+
+**Für alle Serien gleich** (Schalter `parameter.farbvEinheitlich`, Tool „für alle Serien gleich“, Standard aus): Nur die
+bearbeitete Serie wird gemessen, die weiteren Serien übernehmen ihren Wert (Protokoll `uebernommen: true`). Die
+Dispersion ändert sich in den 57 s der Totalität nur um ≈ 2 % (Höhe −0,14° bei z ≈ 84°: ≈ 0,09″ ≈ 0,04 px), eine
+Einzelmessung je Serie streut 0,12–0,3 px; bei weiteren Serien wirkt der Farbversatz nur in der Korona (Zone B).
+Das Skript spart die Probe-Dekodierung in voller Auflösung, gemessen ≈ 6 s je Serie (halb; 5 Serien 196 → 115 s).
 ## Korona-Filter (ab 1.3)
 
 Wahlweise ein Strukturfilter auf der linearen Fusion, vor der Entwicklung (`korona_filter.py`, im Tool dieselbe
