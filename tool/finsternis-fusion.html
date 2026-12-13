@@ -156,6 +156,7 @@ a.dl{color:var(--accent)}
       <dt>Bilder</dt><dd id="i_img">–</dd>
       <dt>Größe</dt><dd id="i_size">–</dd>
       <dt>Serien</dt><dd id="i_ser">–</dd>
+    <dt>Leistung messen</dt><dd>Unter Export. Misst je Rechenschritt die Dauer, den Durchsatz (Megapixel/s), wie lange die Oberfläche blockiert war, und den Speicher des Tabs. Über start-tool.bat misst der Server zusätzlich CPU-Last, Speicher der Browser-Prozesse (GPU-Prozess und Tabs getrennt) und die GPU-Last (nvidia-smi, systemweit). Beim Ausschalten entsteht ergebnis\leistung\&lt;Zeit&gt;\leistung.md und .json. Ändert nichts am Bild.</dd>
       <dt>Rechner</dt><dd id="i_dev">–</dd>
       <dt>Fusion</dt><dd id="i_time">–</dd>
       <dt>Entwicklung</dt><dd id="i_tone">–</dd>
@@ -213,6 +214,9 @@ a.dl{color:var(--accent)}
       <div class="info" id="vollwas" title="Was der Export in voller Auflösung verwendet (wie „kombinieren“ und die Serien-Haken)"></div>
       <div class="row"><select id="vollaufl" aria-label="Auflösung"><option value="voll">voll</option><option value="halb">halb (4× schneller)</option></select><button class="btn primary" id="expvoll" title="Startet vollaufloesung/finsternis_voll.py mit den aktuellen Einstellungen">Export (volle Auflösung)</button><button class="btn" id="vollstopp" hidden>Abbrechen</button></div>
       <div id="vollout" class="hint"></div>
+      <div class="sub">Leistung</div>
+      <div class="row"><label title="Misst Laufzeit je Rechenschritt, Tab-Speicher und Blockierung; mit start-tool.bat zusätzlich CPU, RAM und GPU (nvidia-smi). Ändert nichts an der Rechnung."><input type="checkbox" id="perfan"> Leistung messen</label></div>
+      <div id="perfout" class="hint">Einschalten, dann rechnen lassen (z. B. Bilder laden, Serien berechnen), zum Speichern ausschalten. Ergebnis: ergebnis\leistung\&lt;Zeit&gt;\leistung.md. Gilt auch für „Export (volle Auflösung)“.</div>
       <p class="hint help">Export in der Arbeitsauflösung. PNG und TIFF 16 enthalten das entwickelte Ergebnis, TIFF 32 die lineare HDR-Fusion zur Weiterbearbeitung. Alle Exporte enthalten die Einstellungen, das Info-Feld und die Historie als JSON (TIFF: Bildbeschreibung, PNG: Textfeld „Description“). Wird ein Download blockiert, hilft ein Rechtsklick auf die Vorschau oder die lokal gespeicherte HTML-Datei.</p>
       <img id="exportimg" alt="Exportvorschau">
       <textarea id="jsonout" readonly rows="4" style="display:none;width:100%;margin-top:6px;background:var(--field);color:var(--ink);border:1px solid var(--line);border-radius:4px;font:11px ui-monospace,monospace"></textarea>
@@ -1471,7 +1475,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.23';
+const VERSION='2.24';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -2216,9 +2220,11 @@ async function loadFiles(files){
     S.cur=Math.max(0,ser.findIndex(x=>x.s&&x.s.bearbeitet));S.useSeries=false;
     S.frames=[];S.demo=false;S.hdr=null;S.hdrLin=null;
     const g0=S.series[S.cur].files;
+    perfMark(`Laden: ${S.series[S.cur].name}`,{bilder:g0.length});
     const out=await withMaybeLib(g0,call=>decodeFiles(g0,call,true));
     $('#status').classList.remove('warn');
     await finishLoad(out);ok=true;
+    perfExtra({mpx:+(S.W*S.H*S.frames.length/1e6).toFixed(2)});perfEnd();
   }catch(e){
     S.frames=old.frames;S.series=old.series;S.cur=old.cur;S.demo=old.frames.some(f=>f.demoTrue);
     status('Fehler: '+e.message,false);$('#status').classList.add('warn');
@@ -2746,7 +2752,7 @@ function mergeFrames(scale,combine){
       out[o*3]=r;out[o*3+1]=g;out[o*3+2]=b;dom[o]=dm;
     }
   }
-  if(kap)S.kappaInfo=kappaCombine(out,w,h,scale,rBk,bcA,comb,d0,md,R);
+  if(kap){perfMark('Kappa-Sigma',{serien:comb.length+1,mpx:+(w*h*(comb.length+1)/1e6).toFixed(2)});S.kappaInfo=kappaCombine(out,w,h,scale,rBk,bcA,comb,d0,md,R)}
   return {w,h,s:scale,rgb:out,dom,emax};
 }
 /* ---------- Serien per Kappa-Sigma mitteln (v2.23, gleiche Rechnung wie kerne.kappa_mad_block/kappa_block) ----------
@@ -2829,7 +2835,7 @@ function kappaCombine(out,w,h,scale,rBk,bcA,comb,d0,md,R){
   return {kappa:kap,kastenRadiusPx:r,serien:names.map((nm,i)=>({name:nm,versatzY:offs[i],verworfenAnteil:tot[i]?rej[i]/tot[i]:0}))};
 }
 /* Neue Fusion übernehmen: S.hdrLin = linear, S.hdr = mit Korona-Filter (oder dasselbe Objekt) */
-function setHDR(hd){S.hdrLin=hd;S.hdr=koronaFilter(hd);computeProfile()}
+function setHDR(hd){perfMark('Korona-Filter + Profil',{mpx:+(hd.w*hd.h/1e6).toFixed(2)});S.hdrLin=hd;S.hdr=koronaFilter(hd);computeProfile()}
 function doMerge(scale){
   const t0=performance.now();
   const hd=mergeFrames(scale,true);if(!hd)return;
@@ -3078,25 +3084,26 @@ async function computeSeries(){
     const todo=S.series.map((s,i)=>i).filter(i=>i!==S.cur&&S.series[i].use);
     const runOne=async(i,call)=>{
       const s=S.series[i];
-      status(`${s.name}: lesen …`,true);await tick();
+      status(`${s.name}: lesen …`,true);perfMark(`${s.name}: lesen`,{bilder:s.files?s.files.length:0});await tick();
       let fr=s.gen?await s.gen():await decodeFiles(s.files,call,false);
       fr=prepFrames(fr,tpl);
       S.frames=fr;S.ref=Math.floor((fr.length-1)/2);S.useSeries=false;
       applyColor(fr,S.color);
-      status(`${s.name}: ausrichten …`,true);await tick();
+      perfExtra({mpx:+(S.W*S.H*fr.length/1e6).toFixed(2)});
+      status(`${s.name}: ausrichten …`,true);perfMark(`${s.name}: ausrichten, Mond`,{mpx:+(S.W*S.H*fr.length/1e6).toFixed(2)});await tick();
       autoAlign();await ensureAlignedAsync();calibrateExposures();
       S.moon={...save.moon,ok:false};
       if(!fitMoon()){s.res=null;notes.push(`${s.name}: Mond nicht gefunden`);return}
       if(lensChroma()){await ensureAlignedAsync();calibrateExposures();if(!fitMoon()){s.res=null;notes.push(`${s.name}: Mond nicht gefunden`);return}}
       s.farbv=S.farbv;
       const mm={...S.moon};
-      status(`${s.name}: fusionieren …`,true);await tick();
+      status(`${s.name}: fusionieren …`,true);perfMark(`${s.name}: fusionieren`,{mpx:+(S.W*S.H*S.frames.length/1e6).toFixed(2),gpu:gpuUse()});await tick();
       let hd=null;if(gpuUse()){try{hd=await gpuMerge(false)}catch(e){gpuFail(e)}}
       if(!hd)hd=mergeFrames(1,false);
       const ex=exps(),emax=Math.max(...ex);
       /* gleiche Einheit wie die Referenzserie */
       const f0=emax/refE;for(let q=0;q<hd.rgb.length;q++)hd.rgb[q]*=f0;
-      status(`${s.name}: an der Korona ausrichten …`,true);await tick();
+      status(`${s.name}: an der Korona ausrichten …`,true);perfMark(`${s.name}: registrieren, verschieben`,{mpx:+(S.W*S.H/1e6).toFixed(2)});await tick();
       const reg=registerSeries(refRgb,save.moon,hd.rgb,mm);
       if(!reg){s.res=null;notes.push(`${s.name}: Ausrichtung fehlgeschlagen`);return}
       const wp=warpSeries(hd.rgb,reg,mm);
@@ -3276,6 +3283,7 @@ async function runJob(){
       $('#busy').hidden=false;
       await ensureAlignedAsync();
       const t0=performance.now();let hd=null;
+      perfMark(`Fusion (${gpuUse()?'GPU, sonst CPU':'CPU'}${S.useSeries?', Serien '+COMBN[S.combMode]:''})`,{mpx:+(S.W*S.H*S.frames.length/1e6).toFixed(2)});
       if(gpuUse()){try{hd=await gpuMerge(true)}catch(e){gpuFail(e);hd=null}}
       if(hd){setHDR(hd);S.lastMs=Math.round(performance.now()-t0);S.lastDev='GPU'}
       else{doMerge(gpuUse()?1:j.scale);S.lastDev='CPU'}
@@ -3285,8 +3293,10 @@ async function runJob(){
       S.hdr=koronaFilter(S.hdrLin);computeProfile();
     }
     const t1=performance.now();
+    perfMark('Entwicklung + Anzeige');
     await renderAsync();
     S.toneMs=Math.round(performance.now()-t1);
+    perfEnd();
     $('#busy').hidden=!S.busy;if(!S.busy)headIdle();
     $('#status').classList.remove('warn');
     if(!S.busy){$('#status').textContent=$('#status').title=S.msg||'Bereit.';updateInfo()}
@@ -4052,6 +4062,79 @@ function jsonBilder(j){
   return bild;
 }
 
+/* ---------- Leistung messen (v2.24): nur Zeiten und Zähler, kein Eingriff in die Rechnung ----------
+   Phasen über perfMark(name, extra) (ohne Schalter: sofort zurück). Je Phase: Dauer (performance.now), Megapixel für den
+   Durchsatz, Blockierung des Hauptthreads aus „long tasks“ (> 50 ms; Summe und längster Block, Grundlage für die
+   Worker-Frage), Tab-Speicher aus performance.measureUserAgentSpecificMemory (nur cross-origin isolated, also über
+   start-tool.bat, und nicht in jedem Browser/Headless; dauert bis ≈ 20 s, darum höchstens eine Messung gleichzeitig,
+   Phasen dazwischen bekommen keinen Wert), dazu immer die gehaltenen Bilddaten (perfDaten) und der JS-Heap (Chromium).
+   Mit serve.py misst der Server zusätzlich CPU, RAM der Browser-Prozesse (GPU-Prozess/Renderer getrennt) und nvidia-smi
+   und schreibt beim Ausschalten ergebnis/leistung/<Zeit>/leistung.json/.md; ohne Server gibt es die Browser-Werte als Download. */
+const PERF={an:false,server:false,eintraege:[],cur:null,lt:[],obs:null,mem:null};
+function perfMark(name,extra){
+  if(!PERF.an)return;
+  perfEnd();
+  PERF.cur={name:String(name).slice(0,200),t0:performance.now(),extra:{...(extra||{})}};
+  if(PERF.server)fetch('api/leistung/marke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:PERF.cur.name,extra:PERF.cur.extra})}).catch(()=>{});
+}
+function perfExtra(extra){if(PERF.an&&PERF.cur)Object.assign(PERF.cur.extra,extra)}
+function perfEnd(){
+  const c=PERF.cur;if(!c)return;PERF.cur=null;
+  const t1=performance.now();let sum=0,mx=0;
+  for(const l of PERF.lt){const a=Math.max(l.s,c.t0),b=Math.min(l.s+l.d,t1);if(b>a){sum+=b-a;mx=Math.max(mx,b-a)}}
+  const pm=performance.memory;/* nur Chromium, ohne ArrayBuffer-Daten */
+  const e={name:c.name,dauerMs:Math.round(t1-c.t0),mpx:c.extra.mpx||null,blockiertMs:Math.round(sum),laengsterBlockMs:Math.round(mx),speicherMB:null,
+    datenMB:perfDaten(),jsHeapMB:pm?Math.round(pm.usedJSHeapSize/2**20):null,extra:c.extra};
+  if(PERF.eintraege.length<2000)PERF.eintraege.push(e);
+  perfMem(e);
+}
+/* Bilddaten, die das Tool gerade hält (Bilder, weitere Serien, HDR), in MB: Summe der Typed Arrays eine Ebene tief */
+function perfDaten(){
+  let n=0;const seen=new Set();
+  const add=o=>{if(!o||typeof o!=='object')return;for(const v of Object.values(o))if(ArrayBuffer.isView(v)&&!seen.has(v.buffer)){seen.add(v.buffer);n+=v.buffer.byteLength}};
+  for(const f of S.frames||[])add(f);
+  for(const s of S.series||[])if(s.res)add(s.res);
+  add(S.hdr);add(S.hdrLin);
+  return Math.round(n/2**20);
+}
+function perfMem(e){
+  if(PERF.mem||!self.crossOriginIsolated||!performance.measureUserAgentSpecificMemory)return null;
+  PERF.mem=performance.measureUserAgentSpecificMemory().then(r=>{if(e)e.speicherMB=Math.round(r.bytes/2**20);return r.bytes}).catch(()=>null).finally(()=>{PERF.mem=null});
+  return PERF.mem;
+}
+function perfKonfig(){
+  return {tool:VERSION,arbeitsaufloesung:`${S.W}×${S.H}`,bilder:S.frames.length,serien:S.series.length,serienKombiniert:S.useSeries,
+    modus:S.combMode,gpu:gpuUse()?(GPU.name||'WebGPU'):'aus',raw:!!(S.srcInfo&&S.srcInfo.raw),halbeGroesse:!!(S.srcInfo&&S.srcInfo.halfSize)};
+}
+async function perfSchalter(an){
+  const out=$('#perfout');
+  if(an){
+    Object.assign(PERF,{an:true,server:false,eintraege:[],cur:null,lt:[]});
+    try{PERF.obs=new PerformanceObserver(l=>{for(const x of l.getEntries())PERF.lt.push({s:x.startTime,d:x.duration})});PERF.obs.observe({type:'longtask'})}catch(_){PERF.obs=null}
+    if(location.protocol!=='file:'){
+      try{const r=await fetch('api/leistung/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({konfiguration:perfKonfig()})});
+        const a=await r.json();PERF.server=r.ok;
+        out.textContent=r.ok?'Messung läuft (Server: CPU/RAM'+(a.psutil?'':' – psutil fehlt')+(a.nvidiaSmi?', GPU über nvidia-smi':', keine GPU-Werte')+'). Zum Speichern ausschalten.':'Server: '+a.fehler;
+      }catch(e){out.textContent='Messung läuft nur im Browser (Server antwortet nicht).'}
+    }else out.textContent='Messung läuft nur im Browser (ohne start-tool.bat keine CPU-/GPU-Werte).';
+    return;
+  }
+  perfEnd();PERF.an=false;if(PERF.obs){PERF.obs.disconnect();PERF.obs=null}
+  out.textContent='Speichere … (Tab-Speicher wird gemessen, bis ≈ 20 s)';
+  const pm=performance.memory,fin={name:'Ende (Tab-Speicher)',dauerMs:0,speicherMB:null,datenMB:perfDaten(),jsHeapMB:pm?Math.round(pm.usedJSHeapSize/2**20):null,extra:{}};
+  if(PERF.mem)await Promise.race([PERF.mem,new Promise(r=>setTimeout(r,25000))]);
+  const p=perfMem(fin);if(p)await Promise.race([p,new Promise(r=>setTimeout(r,25000))]);
+  const br=[...PERF.eintraege,fin];
+  if(PERF.server){
+    try{const r=await fetch('api/leistung/stopp',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({browser:br,konfiguration:perfKonfig()})});
+      const a=await r.json();out.textContent=r.ok?'Gespeichert: '+a.ordner+' ('+a.dateien.join(', ')+')':'Fehler: '+a.fehler;return}
+    catch(e){out.textContent='Server antwortet nicht, Browser-Werte als Download.'}
+  }
+  blobSave(new Blob([JSON.stringify({version:1,art:'browser (ohne Server)',konfiguration:perfKonfig(),browser:br},null,1)],{type:'application/json'}),'leistung-browser.json');
+  if(!PERF.server)out.textContent='Browser-Werte als leistung-browser.json gespeichert.';
+}
+$('#perfan').addEventListener('change',e=>perfSchalter(e.target.checked));
+
 /* ---------- Export in voller Auflösung über scripts/serve.py ---------- */
 const VOLL={id:null,timer:null};
 async function vollStart(){
@@ -4063,7 +4146,7 @@ async function vollStart(){
   let chk;try{chk=await (await fetch('api/voll/pruefen')).json()}catch(e){out.textContent='Server antwortet nicht. Tool über start-tool.bat starten (ältere serve.py kennt diesen Export nicht).';return}
   if(!chk.skript){out.textContent='Skript vollaufloesung/finsternis_voll.py nicht gefunden.';return}
   if(chk.fehlt.length){out.textContent=`Python ${chk.python}: Pakete fehlen (${chk.fehlt.join(', ')}). In einer Eingabeaufforderung installieren: ${chk.installieren}`;return}
-  const r=await fetch('api/voll/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({json:infoJSON('volle Auflösung'),ordner,aufloesung:$('#vollaufl').value})});
+  const r=await fetch('api/voll/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({json:infoJSON('volle Auflösung'),ordner,aufloesung:$('#vollaufl').value,leistung:PERF.an})});
   const a=await r.json();if(!r.ok){out.textContent='Start fehlgeschlagen: '+a.fehler;return}
   VOLL.id=a.id;$('#vollstopp').hidden=false;$('#expvoll').disabled=true;out.textContent='Läuft, Ausgabe nach '+a.ordner;
   status('Volle Auflösung: gestartet …',true);vollPoll();

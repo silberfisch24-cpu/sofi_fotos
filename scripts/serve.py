@@ -12,6 +12,10 @@ Zusätzlich startet der Server auf Wunsch das Skript für die volle Auflösung (
   GET  /api/voll/status?id=…        läuft?, Rückgabecode, letzte Logzeilen, fertige Dateien
   GET  /api/voll/datei?id=…&name=…  eine Ausgabedatei herunterladen
   POST /api/voll/stopp?id=…         Lauf abbrechen
+Leistungsmessung (Schalter „Leistung messen“ im Tool, ab v2.24; braucht psutil, GPU über nvidia-smi):
+  POST /api/leistung/start          {"konfiguration": {...}}  höchstens eine Messung gleichzeitig
+  POST /api/leistung/marke          {"name": "…", "extra": {...}}  neue Phase (Text ≤ 200 Zeichen)
+  POST /api/leistung/stopp          {"browser": [...], "konfiguration": {...}} → ergebnis/leistung/<Zeit>/leistung.json/.md
 Ausgabe nach <Repo>/ergebnis/<Zeitstempel>/. Nur 127.0.0.1. Alle /api-Anfragen brauchen den Host 127.0.0.1:<Port> oder
 localhost:<Port> (gegen DNS-Rebinding: eine fremde Domain, die auf 127.0.0.1 zeigt, schickt ihren eigenen Host-Namen),
 POST zusätzlich, falls vorhanden, eine Origin aus derselben Liste. So kann keine fremde Webseite im Browser Läufe starten. Das Skript läuft als eigener Prozess mit demselben Python wie der Server.
@@ -40,6 +44,48 @@ ERGEBNIS = ROOT / 'ergebnis'
 PAKETE = ('numpy', 'numba', 'rawpy', 'tifffile', 'scipy')
 LAEUFE = {}  # id → {'proc', 'dir', 'log'}
 SPERRE = threading.Lock()
+MESSUNG = {'m': None}  # laufende Leistungsmessung des Tools (höchstens eine)
+
+
+def _flach(d, n_max=24):
+    """Nur einfache Werte aus der Anfrage übernehmen (Schlüssel ≤ 40, Text ≤ 200 Zeichen, höchstens n_max Felder)."""
+    out = {}
+    if not isinstance(d, dict):
+        return out
+    for k, v in list(d.items())[:n_max]:
+        if isinstance(v, bool) or v is None or isinstance(v, (int, float)):
+            out[str(k)[:40]] = v
+        elif isinstance(v, str):
+            out[str(k)[:40]] = v[:200]
+    return out
+
+
+def leistung(aktion, body):
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    import leistung as L
+    with SPERRE:
+        m = MESSUNG['m']
+        if aktion == 'start':
+            if m is not None:
+                return 409, {'fehler': 'Es läuft schon eine Messung.'}
+            m = L.Messung('browser').start()
+            m.konfiguration = _flach(body.get('konfiguration'))
+            MESSUNG['m'] = m
+            return 200, {'ok': True, 'psutil': L.psutil is not None, 'nvidiaSmi': m.nvsmi is not None, 'hinweise': m.hinweise}
+        if m is None:
+            return 409, {'fehler': 'Keine Messung aktiv.'}
+        if aktion == 'marke':
+            m.marke(str(body.get('name') or '?')[:200], _flach(body.get('extra')) or None)
+            return 200, {'ok': True}
+        # stopp
+        MESSUNG['m'] = None
+    m.stopp()
+    m.konfiguration.update(_flach(body.get('konfiguration')))
+    br = body.get('browser') if isinstance(body.get('browser'), list) else []
+    m.browser = [{**_flach(e, 12), 'extra': _flach(e.get('extra'))} for e in br[:2000] if isinstance(e, dict)]
+    d = ERGEBNIS / 'leistung' / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:4])  # Pfad nur vom Server, nie aus der Anfrage
+    pj, pm = m.schreiben(str(d), 'leistung')
+    return 200, {'ok': True, 'ordner': str(d), 'dateien': [pathlib.Path(pj).name, pathlib.Path(pm).name]}
 
 
 def pruefen():
@@ -62,6 +108,8 @@ def starten(body):
     aufl = 'halb' if body.get('aufloesung') == 'halb' else 'voll'
     cmd = [sys.executable, '-u', str(SKRIPT), str(d / 'parameter.json'), '--ordner', str(ordner), '--ausgabe', str(d),
            '--name', 'finsternis', '--aufloesung', aufl]
+    if body.get('leistung') is True:
+        cmd.append('--leistung')
     log = open(d / 'log.txt', 'w', encoding='utf-8')
     # Windows schreibt umgeleitete Ausgabe sonst in cp1252 und bricht an Zeichen wie ≈ ab → Kind auf UTF-8 zwingen
     env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUTF8='1')
@@ -78,7 +126,7 @@ def status(lid):
     code = l['proc'].poll()
     l['log'].flush()
     zeilen = (l['dir'] / 'log.txt').read_text(encoding='utf-8', errors='replace').splitlines()[-12:]
-    dateien = sorted(p.name for p in l['dir'].iterdir() if p.suffix.lower() in ('.tif', '.png'))
+    dateien = sorted(p.name for p in l['dir'].iterdir() if p.suffix.lower() in ('.tif', '.png', '.md'))
     return 200, {'laeuft': code is None, 'code': code, 'zeilen': zeilen, 'dateien': dateien, 'ordner': str(l['dir'])}
 
 
@@ -141,6 +189,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except ValueError:
                 return self._json(400, {'fehler': 'Ungültiges JSON.'})
             return self._json(*starten(body))
+        if u.path in ('/api/leistung/start', '/api/leistung/marke', '/api/leistung/stopp'):
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get('Content-Length') or 0), 4 << 20)) or b'{}')
+            except ValueError:
+                return self._json(400, {'fehler': 'Ungültiges JSON.'})
+            if not isinstance(body, dict):
+                return self._json(400, {'fehler': 'Ungültiges JSON.'})
+            return self._json(*leistung(u.path.rsplit('/', 1)[1], body))
         if u.path == '/api/voll/stopp':
             l = LAEUFE.get(dict(urllib.parse.parse_qsl(u.query)).get('id', ''))
             if l and l['proc'].poll() is None:

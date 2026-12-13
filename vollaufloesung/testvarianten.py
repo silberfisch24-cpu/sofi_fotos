@@ -44,7 +44,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 VOLL = os.path.join(HERE, 'finsternis_voll.py')
-VERSION = '1.0'
+VERSION = '1.1'
 
 # Ringe um die Mondmitte in Mondradien R für die Kennzahlen.
 # 1,00–1,05: Chromosphäre/Protuberanzen und innerster Rand, 1,05–1,3: innere Korona (dort wirken
@@ -324,6 +324,8 @@ def main():
     ap.add_argument('--aenderung-erwartet', default='', help='Varianten, bei denen eine Abweichung zur Referenz gewollt ist (Komma-Liste oder „alle“)')
     ap.add_argument('--linear', action='store_true', help='auch das lineare 32-Bit-HDR schreiben und vergleichen (langsamer, mehr Platz)')
     ap.add_argument('--threads', type=int, default=None, help='an finsternis_voll.py weitergeben')
+    ap.add_argument('--leistung', action='store_true',
+                    help='Laufzeit, Speicher, CPU-/GPU-Last je Variante messen (finsternis_voll.py --leistung; Tabelle im Bericht)')
     ap.add_argument('--behalten', action='store_true', help='16-Bit-TIFFs der Varianten im Testordner behalten (Standard: nur bei der Referenz)')
     a = ap.parse_args()
     if a.ordner and a.ordner_pos and os.path.abspath(a.ordner) != os.path.abspath(a.ordner_pos):
@@ -403,11 +405,22 @@ def main():
         if a.threads:
             cmd += ['--threads', str(a.threads)]
         cmd += [str(x) for x in v.get('argumente', [])]
+        if a.leistung:
+            cmd.append('--leistung')
         t0 = time.time()
         env = dict(os.environ, PYTHONIOENCODING='utf-8')
         with open(os.path.join(vdir, 'log.txt'), 'w', encoding='utf-8') as lf:
             rc = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT, env=env).returncode
         e['laufzeitSekunden'] = round(time.time() - t0, 1)
+        lj = os.path.join(vdir, f'{name}_leistung.json')
+        if a.leistung and os.path.isfile(lj):
+            try:  # nur die Gesamtwerte übernehmen; Einzelheiten stehen in <variante>/<variante>_leistung.md
+                with open(lj, encoding='utf-8') as f:
+                    g = json.load(f)
+                e['leistung'] = {**{k: g['gesamt'].get(k) for k in ('dauerS', 'spitzeProzessMB', 'rssMaxMB', 'prozessCpuMittel', 'cpuMittel', 'gpuMittel', 'gpuMax', 'gpuSpeicherMaxMB')},
+                                 'logischeKerne': g['system'].get('logischeKerne')}
+            except (OSError, ValueError, KeyError):
+                pass
         tif = os.path.join(vdir, f'{name}_16bit.tif')
         if rc != 0 or not os.path.isfile(tif):
             e['fehler'] = f'finsternis_voll.py mit Code {rc} beendet, siehe {name}/log.txt'
@@ -537,6 +550,19 @@ def bericht(m, path):
         ref = vg(e.get('vsReferenz')) + (' (gewollt)' if e.get('aenderungGewollt') else '')
         L.append(f'| {e["name"]} | {e["beschreibung"]} | {e["laufzeitSekunden"]:.0f} s | {vg(e.get("vsBasis")) if e["name"] != "basis" else "–"} | '
                  f'{e.get("erwartungBasis") or "–"} {ok(e.get("okBasis")) if e.get("okBasis") is not None else ""} | {ref} | {ok(e.get("ok"))} |')
+    if any(e.get('leistung') for e in m['varianten']):
+        f0 = lambda x, fmt='{:.0f}': '–' if x is None else fmt.format(x)
+        L += ['', '## Leistung (finsternis_voll.py --leistung)', '',
+              'Prozess-CPU: 100 % = ein Thread voll. GPU systemweit (nvidia-smi). Einzelheiten je Phase: `<variante>/<variante>_leistung.md`.', '',
+              '| Variante | Dauer s | RAM-Spitze MB | Prozess-CPU Ø % (Anteil Threads) | GPU Ø/max % | GPU-Speicher MB |', '|---|---:|---:|---:|---:|---:|']
+        for e in m['varianten']:
+            g = e.get('leistung')
+            if not g:
+                continue
+            nk = g.get('logischeKerne') or 1
+            L.append(f'| {e["name"]} | {f0(g["dauerS"], "{:.1f}")} | {f0(g.get("spitzeProzessMB") or g.get("rssMaxMB"))} | '
+                     f'{f0(g["prozessCpuMittel"])} ({f0(g["prozessCpuMittel"] / nk if g["prozessCpuMittel"] is not None else None)} %) | '
+                     f'{f0(g["gpuMittel"])}/{f0(g["gpuMax"])} | {f0(g["gpuSpeicherMaxMB"])} |')
     L += ['', '## Kennzahlen je Ring (R = Mondradius, Helligkeit Y 0…1 im entwickelten Bild)', '',
           'Rauschen = σ aus dem Laplace-Rest (Struktur zählt teilweise mit, also nur relativ zwischen Varianten vergleichen).', '']
     ringe = m['ringeR']
