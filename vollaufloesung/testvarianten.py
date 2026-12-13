@@ -135,13 +135,15 @@ def serien_verwendet(J):
 
 def erwartung(v, basis):
     """„erwartung“ fest oder „gleichWenn“: Liste von Alternativen (ODER), jede eine Liste von Bedingungen (UND)
-    über das Basis-JSON: {"pfad": "ansicht.serienModus", "wert": "mean"} oder {"serienHoechstens": 2}.
+    über das Basis-JSON: {"pfad": "ansicht.serienModus", "wert": "mean", "standard": "mean"} oder {"serienHoechstens": 2}.
+    „standard“ ist der Wert, mit dem das Skript rechnet, wenn ein älteres JSON den Pfad nicht enthält.
     Trifft eine Alternative zu: „gleich“, sonst „anders“. So passt der Katalog zu Basis-JSONs mit 2 oder 18 Serien."""
     if 'gleichWenn' not in v:
         return v.get('erwartung')
     def gilt(b):
         if 'pfad' in b:
-            return pfad_lesen(basis, b['pfad']) == b.get('wert')
+            w = pfad_lesen(basis, b['pfad'])
+            return (b.get('standard') if w is None else w) == b.get('wert')
         if 'serienHoechstens' in b:
             return serien_verwendet(basis) <= b['serienHoechstens']
         raise ValueError(f'unbekannte Bedingung {b}')
