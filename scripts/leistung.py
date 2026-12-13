@@ -34,6 +34,7 @@ except ImportError:  # optional
     psutil = None
 
 BROWSER = ('chrome', 'msedge', 'firefox', 'chromium', 'headless_shell')
+MAX_PHASEN = 10000
 NVSMI_FELDER = ('utilization.gpu', 'memory.used', 'memory.total', 'power.draw', 'temperature.gpu')
 
 
@@ -89,6 +90,8 @@ class Messung:
     def marke(self, name, extra=None, t=None):
         """Beginnt eine Phase; die laufende endet. t: eigene Zeit (time.time()), sonst jetzt."""
         t = time.time() if t is None else t
+        if len(self.phasen) >= MAX_PHASEN:  # Obergrenze, damit eine lange Sitzung den Speicher nicht füllt
+            return
         if self.phasen and self.phasen[-1]['t1'] is None:
             self.phasen[-1]['t1'] = t
         self.phasen.append({'name': str(name)[:200], 't0': t, 't1': None, 'extra': extra})
