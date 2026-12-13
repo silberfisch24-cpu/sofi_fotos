@@ -1478,7 +1478,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.37';
+const VERSION='2.38';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -2069,7 +2069,9 @@ function kfSolve(A,b){/* Gauß-Elimination mit Pivotsuche, A n×n (Array von Arr
   const x=new Array(n).fill(0);for(let r=n-1;r>=0;r--){let s=b[r];for(let k=r+1;k<n;k++)s-=A[r][k]*x[k];x[r]=s/A[r][r]}
   return x;
 }
-function kfNRGF(L,V,rr,th,w,h,R,K){
+/* NRGF/FNRGF-Statistik je Ring (Summen über alle Pixel in fester Reihenfolge, daher im Hauptthread) und geglättete
+   Koeffizienten; null, wenn die Glättung scheitert */
+function kfNRGFKoeff(L,V,rr,th,w,h,R,K){
   const P=w*h,dr=R/100;let rmax=0;for(let i=0;i<P;i++)if(rr[i]>rmax)rmax=rr[i];
   const nb=Math.floor(rmax/dr)+2,bin=i=>Math.min(Math.floor(rr[i]/dr),nb-1);
   const n=new Float64Array(nb),s1=new Float64Array(nb),s2=new Float64Array(nb);
@@ -2106,17 +2108,26 @@ function kfNRGF(L,V,rr,th,w,h,R,K){
     }
   }
   for(let c=0;c<nc;c++){const a=kfSmooth(CM[c]),s=kfSmooth(CS[c]);if(!a||!s)return null;CM[c]=a;CS[c]=s}
-  const m=new Float32Array(P),s=new Float32Array(P);
-  for(let i=0;i<P;i++){
+  const qa=Math.min(nb-1,Math.max(0,1.25*R/dr-0.5)),a0=qa|0,mbar=CM[0][a0]*(1-(qa-a0))+CM[0][Math.min(a0+1,nb-1)]*(qa-a0);
+  const sv=[];for(let b=0;b<nb;b++)if(isFinite(sd0[b])&&b*dr>=1.1*R)sv.push(CS[0][b]);
+  if(!sv.length)for(let b=0;b<nb;b++)sv.push(CS[0][b]);sv.sort((p,q)=>p-q);
+  return {CM,CS,nb,dr,K,mbar,sbar:sv[sv.length>>1]};
+}
+/* m und s je Pixel aus den geglätteten Ring-Koeffizienten (Pixel i0…i1); reine Funktion, läuft auch bandweise im Pool (v2.38).
+   Bei hoher Ordnung der teuerste Teil des Filters (2K Winkelfunktionen je Pixel). */
+function kfNRGFEval(kf,rr,th,m,s,i0,i1){
+  const {CM,CS,nb,dr,K}=kf;
+  for(let i=i0;i<i1;i++){
     const q=clamp(rr[i]/dr-0.5,0,nb-1),i0=q|0,i1=Math.min(i0+1,nb-1),u=q-i0,ip=C=>C[i0]*(1-u)+C[i1]*u;
     let mv=ip(CM[0]),s0=ip(CS[0]),sv=s0;
     if(K>0){const t=th[i];for(let k=1;k<=K;k++){const ck=Math.cos(k*t),sk=Math.sin(k*t);mv+=ip(CM[2*k-1])*ck+ip(CM[2*k])*sk;sv+=ip(CS[2*k-1])*ck+ip(CS[2*k])*sk}}
     m[i]=mv;s[i]=Math.max(sv,Math.max(0.25*s0,1e-3));
   }
-  const qa=Math.min(nb-1,Math.max(0,1.25*R/dr-0.5)),a0=qa|0,mbar=CM[0][a0]*(1-(qa-a0))+CM[0][Math.min(a0+1,nb-1)]*(qa-a0);
-  const sv=[];for(let b=0;b<nb;b++)if(isFinite(sd0[b])&&b*dr>=1.1*R)sv.push(CS[0][b]);
-  if(!sv.length)for(let b=0;b<nb;b++)sv.push(CS[0][b]);sv.sort((p,q)=>p-q);
-  return {m,s,mbar,sbar:sv[sv.length>>1]};
+}
+function kfNRGF(L,V,rr,th,w,h,R,K){
+  const kf=kfNRGFKoeff(L,V,rr,th,w,h,R,K);if(!kf)return null;
+  const P=w*h,m=new Float32Array(P),s=new Float32Array(P);kfNRGFEval(kf,rr,th,m,s,0,P);
+  return {m,s,mbar:kf.mbar,sbar:kf.sbar};
 }
 function kfHochpass(L,V,rr,w,h,R,detail){
   const P=w*h,Vf=new Float32Array(P),Lv=new Float32Array(P),ring=new Uint8Array(P),acc=new Float32Array(P);
@@ -2156,8 +2167,11 @@ function protMaske(rgb,w,h,R,md){
   return q;
 }
 /* Filter auf ein HDR-Bild hd ({w,h,s,rgb}) anwenden. Gibt ein neues hd zurück (oder hd selbst, wenn aus). */
-function koronaFilter(hd){
-  const f=filterParams();S.himmelVor=null;if(!hd||!['nrgf','fnrgf','hochpass'].includes(f.art)||!(f.staerke>0)||!S.moon.ok){S.protMask=null;return hd}
+/* Korona-Filter in drei Teilen (v2.38): koronaVor (Vorbereitung je Pixel, Himmel, Schutzmaske), Filterkern, koronaNach
+   (anwenden). koronaFilter rechnet alles im Hauptthread; koronaFilterAsync rechnet den teuersten Teil (m, s je Pixel beim
+   (F)NRGF) bandweise im Worker-Pool, gleicher Code je Pixel, bitgleich. null von koronaVor: Filter aus, hd unverändert. */
+function koronaVor(hd,shared){
+  const f=filterParams();S.himmelVor=null;if(!hd||!['nrgf','fnrgf','hochpass'].includes(f.art)||!(f.staerke>0)||!S.moon.ok){S.protMask=null;return null}
   const t0=performance.now(),w=hd.w,h=hd.h,P=w*h,sc=hd.s,R=S.moon.r/sc,sn=sunC(),sx=sn.x/sc,sy=sn.y/sc,md=moonMetric(sc);
   /* Himmel vor dem Filter (v2.22, Standard aus): Himmel am UNGEFILTERTEN Bild messen und je Kanal abziehen, nach unten
      auf den Rauschboden ε begrenzen; der Filter sieht dann die Korona statt Korona + Himmel (bei 3 R sind sonst ≈ 80 %
@@ -2173,7 +2187,7 @@ function koronaFilter(hd){
       for(let i=0;i<P*3;i++){const x=src[i]-sk[i%3];rgb[i]=0.5*(x+Math.sqrt(x*x+e2))}
       S.himmelVor={sky:sk,eps,sig:hm.sig,sigR100:hm.sig*R/100}}
   }
-  const L=new Float32Array(P),V0=new Uint8Array(P),V=new Uint8Array(P),rr=new Float32Array(P),th=new Float32Array(P),wm=new Float32Array(P);
+  const L=new Float32Array(P),V0=new Uint8Array(P),V=new Uint8Array(P),rr=shared?shF32(P):new Float32Array(P),th=shared?shF32(P):new Float32Array(P),wm=new Float32Array(P);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,o=i*3,Y=0.2126*rgb[o]+0.7152*rgb[o+1]+0.0722*rgb[o+2],d=md(x,y);
     if(Y>0&&isFinite(Y)){V0[i]=1;L[i]=Math.log(Y);if(d>=1.01*R)V[i]=1}
     rr[i]=Math.hypot(x-sx,y-sy);th[i]=Math.atan2(y-sy,x-sx);wm[i]=f.mondSchwarz?smooth01((d-0.98*R)/(0.02*R)):smooth01((d-R)/(0.01*R))}
@@ -2182,11 +2196,32 @@ function koronaFilter(hd){
      sichtbar; dort ist L ≪ m und der Filter höbe 0,98–1 R als hellen Ring an, also wie bis v2.15 erst ab R (QA PR 12). */
   S.protMask=null;
   if(f.protSchutz){const pm=protMaske(rgb,w,h,R,md);for(let i=0;i<P;i++)wm[i]*=1-pm[i];S.protMask={w,h,m:pm}}
+  return {f,t0,w,h,P,R,rgb,L,V0,V,rr,th,wm};
+}
+function kfDL(st,r){const {P,L}=st,dL=new Float32Array(P);for(let i=0;i<P;i++)dL[i]=r.mbar+r.sbar*(L[i]-r.m[i])/r.s[i]-L[i];return dL}
+function koronaFilter(hd){
+  const st=koronaVor(hd,false);if(!st)return hd;
+  const {f,w,h,R,L,V,rr,th}=st;
   let dL;
   if(f.art==='hochpass')dL=kfHochpass(L,V,rr,w,h,R,f.detail);
   else{const r=kfNRGF(L,V,rr,th,w,h,R,f.art==='fnrgf'?Math.max(0,f.ordnung|0):0);
     if(!r){S.himmelVor=null;return hd}
-    dL=new Float32Array(P);for(let i=0;i<P;i++)dL[i]=r.mbar+r.sbar*(L[i]-r.m[i])/r.s[i]-L[i]}
+    dL=kfDL(st,r)}
+  return koronaNach(hd,st,dL);
+}
+async function koronaFilterAsync(hd){
+  const f0=filterParams();
+  if(!SAB_OK||!poolInit()||f0.art==='hochpass')return koronaFilter(hd);
+  const st=koronaVor(hd,true);if(!st)return hd;
+  const {f,w,h,P,R,L,V,rr,th}=st;
+  const kf=kfNRGFKoeff(L,V,rr,th,w,h,R,f.art==='fnrgf'?Math.max(0,f.ordnung|0):0);
+  if(!kf){S.himmelVor=null;return hd}
+  const m=shF32(P),s=shF32(P);
+  await Promise.all(bands(P,poolSize()).map(([a,b],i)=>poolRun({op:'kfEval',id:i,kf,rr,th,m,s,a,b},[])));
+  return koronaNach(hd,st,kfDL(st,{m,s,mbar:kf.mbar,sbar:kf.sbar}));
+}
+function koronaNach(hd,st,dL){
+  const {f,t0,P,rgb,V0,wm}=st;
   const out=new Float32Array(P*3);
   for(let i=0;i<P;i++){const e=V0[i]?Math.exp(clamp(f.staerke*wm[i]*dL[i],-KF.LMAX,KF.LMAX)):1,o=i*3;out[o]=rgb[o]*e;out[o+1]=rgb[o+1]*e;out[o+2]=rgb[o+2]*e}
   S.filterMs=Math.round(performance.now()-t0);
@@ -2998,6 +3033,7 @@ async function kappaCombineAsync(c){
 }
 /* Neue Fusion übernehmen: S.hdrLin = linear, S.hdr = mit Korona-Filter (oder dasselbe Objekt) */
 function setHDR(hd){perfMark('Korona-Filter + Profil',{mpx:+(hd.w*hd.h/1e6).toFixed(2)});S.hdrLin=hd;S.hdr=koronaFilter(hd);computeProfile()}
+async function setHDRAsync(hd){perfMark('Korona-Filter + Profil',{mpx:+(hd.w*hd.h/1e6).toFixed(2)});S.hdrLin=hd;S.hdr=await koronaFilterAsync(hd);computeProfile()}
 function doMerge(scale){
   const t0=performance.now();
   const hd=mergeFrames(scale,true);if(!hd)return;
@@ -3009,7 +3045,7 @@ function doMerge(scale){
 async function doMergeAsync(scale){
   const t0=performance.now();
   const hd=await mergeFramesAsync(scale,true);if(!hd)return;
-  setHDR(hd);
+  await setHDRAsync(hd);
   if(S.combMode==='kappa'&&S.useSeries)renderSeries();
   S.lastMs=Math.round(performance.now()-t0);
 }
@@ -3533,12 +3569,12 @@ async function runJob(){
       const t0=performance.now();let hd=null;
       perfMark(`Fusion (${gpuUse()?'GPU, sonst CPU':'CPU'}${S.useSeries?', Serien '+COMBN[S.combMode]:''})`,{mpx:+(S.W*S.H*S.frames.length/1e6).toFixed(2)});
       if(gpuUse()){try{hd=await gpuMerge(true)}catch(e){gpuFail(e);hd=null}}
-      if(hd){setHDR(hd);S.lastMs=Math.round(performance.now()-t0);S.lastDev='GPU'}
+      if(hd){await setHDRAsync(hd);S.lastMs=Math.round(performance.now()-t0);S.lastDev='GPU'}
       else{await doMergeAsync(gpuUse()?1:j.scale);S.lastDev='CPU'}
       if(S.needAuto){autoEV();S.needAuto=false}
     }else if(j.kind==='filter'&&S.hdrLin){
       $('#busy').hidden=false;await tick();
-      S.hdr=koronaFilter(S.hdrLin);computeProfile();
+      S.hdr=await koronaFilterAsync(S.hdrLin);computeProfile();
     }
     const t1=performance.now();
     perfMark('Entwicklung + Anzeige');
@@ -3684,7 +3720,9 @@ ${kappaSigmaRows.toString()}
 ${kappaBoxRows.toString()}
 ${kappaBoxCols.toString()}
 ${kappaApplyRows.toString()}
+${kfNRGFEval.toString()}
 onmessage=e=>{const d=e.data;
+  if(d.op==='kfEval'){kfNRGFEval(d.kf,d.rr,d.th,d.m,d.s,d.a,d.b);postMessage({id:d.id});return}
   if(d.op==='merge'){mergeBand(d.c,d.y0,d.y1);postMessage({id:d.id});return}
   if(d.op==='kSigma'){kappaSigmaRows(d.c,d.offs,d.sraw,d.a,d.b);postMessage({id:d.id});return}
   if(d.op==='kBoxR'){kappaBoxRows(d.sraw,d.n2,d.d2,d.w,d.r,d.a,d.b);postMessage({id:d.id});return}
