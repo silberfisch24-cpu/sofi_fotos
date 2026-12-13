@@ -91,6 +91,25 @@ amp = lambda o: abs(np.mean((np.log(o[..., 1])[sel] - np.log(o[..., 1])[sel].mea
 a1, a2 = amp(o1), amp(o2)
 check('FNRGF entfernt Winkelabhängigkeit', a2 < 0.15 * a1, f'Amplitude cos 2θ nach NRGF {a1:.3f}, nach FNRGF {a2:.3f}')
 
+# FNRGF am Bildrand (Skript 1.17 / Tool v2.39): Geometrie wie 20261213-120832 (Sonne rechts unten, rechter Rand bei 6,5 R),
+# rechte Seite heller (cos θ). Bis 1.16 fiel ein Ring unter 60 % Abdeckung auf den Mittelwert der vorhandenen Sektoren
+# zurück, m sprang, und links oben stand ein Kreisbogen (hier +0,14 in ln Y). Geprüft: Sprung links oben über die Grenze
+# höchstens so groß wie der normale Anstieg von Ring zu Ring.
+F4 = 8
+W4, H4, sx4, sy4, R4 = 6984 // F4, 4660 // F4, 4172.5 / F4, 3190.6 / F4, 431.9 / F4
+ys4, xs4 = np.mgrid[0:H4, 0:W4].astype(np.float64)
+r4, t4 = np.hypot(xs4 - sx4, ys4 - sy4) / R4, np.arctan2(ys4 - sy4, xs4 - sx4)
+Y4 = np.exp(-4 * np.log(np.maximum(r4, 1)) + 0.5 * np.cos(t4) + 0.3 * np.cos(2 * t4) + rng.normal(0, 0.03, r4.shape))
+Y4[r4 < 1] = 0
+o4 = KF.korona_filter(np.repeat(Y4[..., None], 3, 2).astype(np.float32), {'cx': sx4, 'cy': sy4, 'r': R4, 'q': 1, 'phi': 0},
+                      [sx4, sy4], {'art': 'fnrgf', 'staerke': 0.55, 'ordnung': 16}, log=lambda *x: None)[..., 1]
+lo4 = np.log(np.maximum(o4, 1e-12)) + 4 * np.log(np.maximum(r4, 1))
+lu4 = (t4 > -2.6) & (t4 < -2.0)
+pr4 = np.array([lo4[lu4 & (r4 >= a) & (r4 < a + 0.1)].mean() for a in np.arange(6.2, 7.3, 0.1)])
+st4 = np.diff(pr4)
+check('FNRGF ohne Kreisbogen am Bildrand', st4.max() < 2 * np.median(st4) + 0.02,
+      f'größter Schritt links oben 6,2–7,3 R {st4.max():.3f} (Median {np.median(st4):.3f}; bis 1.16: 0,147)')
+
 # Hochpass: zwei feine Strahlen, einer schwach (0,05) und einer stark (0,4), auf Rauschen 0,02.
 # Die Normierung auf den örtlichen Kontrast soll den schwachen anheben und den Unterschied verkleinern.
 ray = lambda t0, a: a * np.exp(-((np.angle(np.exp(1j * (th - t0)))) * r / 2.0) ** 2) * (r > R)
