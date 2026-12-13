@@ -145,6 +145,7 @@ a.dl{color:var(--accent)}
         <div id="serlist"></div>
         <div class="row"><button class="btn primary" id="sercalc" title="Alle Serien fusionieren und auf die Korona ausrichten">Serien berechnen</button></div>
         <div class="row"><label><input type="checkbox" id="seruse"> kombinieren</label><select id="sermode" aria-label="Korona-Kombination"><option value="mean" selected>Mittelwert</option><option value="median">Median</option><option value="kappa">Kappa-Sigma</option></select></div>
+        <div class="row"><label title="Nur Vollexport, nur Kappa-Sigma (Standard aus): Der Export entscheidet auf Kastenmitteln von etwa einem Arbeitspixel wie die Vorschau. Ohne den Schalter rauscht jedes Ausgabepixel stärker, flächiges Streulicht fällt weniger auf, und der Export verwirft davon deutlich weniger als die Vorschau zeigt (Serie 18: 37 % statt 74 %). Einzelne Ausreißerpixel fängt dann nur noch der Hot-Pixel-Filter."><input type="checkbox" id="kappaap"> Kappa im Export wie Vorschau</label></div>
         <p class="hint help">Jede Serie wird einzeln zu HDR fusioniert, dann auf die Korona ausgerichtet (Verschiebung und Drehung) und in Zone B gemittelt. Zone A (Rand, Protuberanzen) kommt aus der bearbeiteten Serie. Serien mit Streulicht (Diamantring) werden erkannt und nicht gemittelt.</p>
       </div>
     </div></details>
@@ -1476,13 +1477,13 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.29';
+const VERSION='2.30';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
   moon:{cx:0,cy:0,r:100,q:1,phi:0,ok:false,src:''},sun:{dx:0,dy:0},hdr:null,prof:null,needAuto:false,msg:'',color:null,calib:null,
   side:{},series:[],cur:0,useSeries:false,perSeries:7,combMode:'mean',srcInfo:null,
-  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0.009,ks:4.5,gam:0.8,alpha:0.4,himmel:0.6,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true,filterArt:'fnrgf',filterStaerke:0.55,filterOrdnung:12,filterDetail:2,protSchutz:true,himmelVorFilter:false,farbvEinheitlich:false,serienKappa:3,knie:true,knieK:0.9,knieW:14,struktur:true,strukturA:1,strukturLuft:0.4}};
+  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0.009,ks:4.5,gam:0.8,alpha:0.4,himmel:0.6,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true,filterArt:'fnrgf',filterStaerke:0.55,filterOrdnung:12,filterDetail:2,protSchutz:true,himmelVorFilter:false,farbvEinheitlich:false,serienKappa:3,kappaArbeitspixel:false,knie:true,knieK:0.9,knieW:14,struktur:true,strukturA:1,strukturLuft:0.4}};
 /* Entwicklungs-Standard ab v2.16 = Christians Einstellung vom 10.12.2026 (Serie 9380–9386); EV setzt beim Laden die Auto-Belichtung. */
 window.__S=S;
 const DEFP=JSON.parse(JSON.stringify(S.p));/* Standardwerte für das Handbuch */
@@ -4018,6 +4019,9 @@ $('#protshow').addEventListener('change',()=>request('tone',1));
 $('#filterart').addEventListener('change',e=>{S.p.filterArt=e.target.value;request('filter',1);histWhenIdle('Korona-Filter: '+e.target.selectedOptions[0].textContent)});
 $('#objkorr').addEventListener('change',e=>{S.p.objKorr=e.target.checked;reloadForLens()});
 $('#dispkorr').addEventListener('change',e=>{S.p.dispMessen=e.target.checked;reloadForLens()});
+/* Nur für den Vollexport (Skript 1.15): Kappa-Entscheidung auf Kastenmitteln ≈ einem Arbeitspixel. Die Vorschau entscheidet
+   ohnehin im Arbeitspixel-Maßstab; mit dem Schalter verwirft der Export dasselbe flächige Streulicht wie die Vorschau. */
+$('#kappaap').addEventListener('change',e=>{S.p.kappaArbeitspixel=e.target.checked;histWhenIdle('Kappa im Export wie Vorschau: '+(e.target.checked?'an':'aus'))});
 $('#farbveinh').addEventListener('change',e=>{S.p.farbvEinheitlich=e.target.checked;
   status(`Farbversatz ${e.target.checked?'der bearbeiteten Serie für alle Serien':'je Serie messen'}: wirkt beim nächsten „Serien berechnen“.`,false);histWhenIdle('Farbversatz einheitlich: '+(e.target.checked?'an':'aus'))});
 $('#usegpu').addEventListener('change',e=>{GPU.want=e.target.checked;gpuBadge();request('merge',1)});
@@ -4143,7 +4147,7 @@ function applyJSON(j,name){
   S.json=j;j.__name=name;/* bleibt gemerkt: gilt auch für danach geladene Bilder (pipeline) */
   if(S.series.length>1&&Array.isArray(j.serien))S.series.forEach(s=>{const x=j.serien.find(q=>q.name===s.name);if(x)s.use=x.verwendet!==false});
   const bild=jsonBilder(j);
-  $('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#farbveinh').checked=!!S.p.farbvEinheitlich;$('#knie').checked=!!S.p.knie;$('#struktur').checked=!!S.p.struktur;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
+  $('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#farbveinh').checked=!!S.p.farbvEinheitlich;$('#kappaap').checked=!!S.p.kappaArbeitspixel;$('#knie').checked=!!S.p.knie;$('#struktur').checked=!!S.p.struktur;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
   for(const [id,k] of [['#objkorr','objKorr'],['#dispkorr','dispMessen'],['#wbmode','wbMode']]){
     const v=S.p[k];if(v===alt[k])continue;const e=$(id);S.p[k]=alt[k];if(e.type==='checkbox')e.checked=!!v;else e.value=v;e.dispatchEvent(new Event('change'))}
   syncSliders();setupGeoSliders();renderTable();
@@ -4334,7 +4338,7 @@ function histRestore(j){
     sn.ser.forEach((u,k)=>{if(S.series[k])S.series[k].use=u});
     S.useSeries=sn.useSeries&&S.series.some(s=>s.res);
     if(sn.fr.length===S.frames.length)S.frames.forEach((f,k)=>{const a=sn.fr[k];if(f.dx!==a[4]||f.dy!==a[5])f.dirty=true;[f.t,f.evc,f.zoneA,f.zoneB,f.dx,f.dy,f.em]=a});
-    $('#black').checked=sn.black;$('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#farbveinh').checked=!!S.p.farbvEinheitlich;$('#knie').checked=!!S.p.knie;$('#struktur').checked=!!S.p.struktur;$('#ellipse').checked=sn.ell;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
+    $('#black').checked=sn.black;$('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#farbveinh').checked=!!S.p.farbvEinheitlich;$('#kappaap').checked=!!S.p.kappaArbeitspixel;$('#knie').checked=!!S.p.knie;$('#struktur').checked=!!S.p.struktur;$('#ellipse').checked=sn.ell;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
     $('#seruse').checked=S.useSeries;$('#sermode').value=S.combMode;
     syncSliders();setupGeoSliders();renderTable();renderSeries();
     H.i=j;S.msg='Historie: '+e.label;

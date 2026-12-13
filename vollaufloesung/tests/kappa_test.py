@@ -8,6 +8,8 @@ Prüft:
  4. Rauschen bei 18 Serien: kappa (κ 3) höchstens 5 % über mean, Median ≈ 20 % darüber.
  5. Ausreißer (kosmische Treffer, 30 σ in 0,5 % der Werte) werden entfernt, mean bleibt verfälscht.
  6. Additiver Himmelsversatz einer Serie (3 σ) führt nicht zum Verwerfen dieser Serie.
+ 7. kappaArbeitspixel (Skript 1.15) ausdrücklich aus = ohne Feld (bitgleich); an mit 2 Serien = mean.
+ 8. Flächiges Streulicht (1,2 σ je Pixel) in einer Serie: je Pixel kaum verworfen, mit Kasten 3×3 (F 2,5) fast ganz.
 """
 import math
 import os
@@ -25,7 +27,7 @@ MOON = {'cx': CX, 'cy': CY, 'r': R, 'q': 1, 'phi': 0}
 P = {'d0': 0.08, 'd1': 0.35}
 
 
-def run(ref, sers, covs, mode, kap=3.0, moon=MOON):
+def run(ref, sers, covs, mode, kap=3.0, moon=MOON, p=P, F=1.0):
     """Wie finsternis_voll.main: ref = Zone-B-Wert der bearbeiteten Serie (zugleich Startwert hdr)."""
     hdr = ref.copy()
     cx, cy, r = moon['cx'], moon['cy'], moon['r']
@@ -33,7 +35,7 @@ def run(ref, sers, covs, mode, kap=3.0, moon=MOON):
     mcx = np.full(len(done), cx); mcy = np.full(len(done), cy); mcr = np.full(len(done), r)
     if mode == 'kappa':
         FV.log = lambda *a, **k: None
-        info = FV.kappa_combine(K, hdr, ref, done, moon, P, mcx, mcy, mcr, H, kap, 1.0)
+        info = FV.kappa_combine(K, hdr, ref, done, moon, p, mcx, mcy, mcr, H, kap, F)
         return hdr, info
     ser = np.stack(sers); cov = np.stack(covs)
     K.combine_block(hdr, ref, ser, cov, mcx, mcy, mcr, 0, P['d0'], P['d1'], cx, cy, r, 1.0, 0.0, 1.0, mode == 'median')
@@ -102,6 +104,27 @@ def main():
     b, inf = run(ref, sers, covs, 'kappa', moon={'cx': 47.5, 'cy': 47.5, 'r': 12.0, 'q': 1, 'phi': 0})
     fr = inf['serien'][4]['verworfenAnteil']
     check('6 Versatz 3σ: Serie bleibt drin', fr < 0.01, f'Versatz gemessen {inf["serien"][4]["versatzY"]:.4f}, verworfen {100 * fr:.2f} %')
+
+    # 7 Schalter aus bitgleich, an bei 2 Serien = mean
+    ref, sers, covs = make(9, rng)
+    sers[2][10:20, 10:20] += 0.3
+    a, _ = run(ref, sers, covs, 'kappa')
+    b, _ = run(ref, sers, covs, 'kappa', p={**P, 'kappaArbeitspixel': False})
+    check('7a kappaArbeitspixel aus = ohne Feld', np.array_equal(a, b))
+    ref, sers, covs = make(2, rng)
+    a, _ = run(ref, sers, covs, 'mean')
+    b, _ = run(ref, sers, covs, 'kappa', p={**P, 'kappaArbeitspixel': True}, F=2.5)
+    check('7b an, 2 Serien = mean', np.array_equal(a, b))
+
+    # 8 flächiges Streulicht 1,2 σ (je Pixel) in Serie 3 links, F = 2,5 → Kasten 3×3 (Rauschen /3 → 3,6 σ)
+    ref, sers, covs = make(8, rng)
+    sers[2][:, :W // 2] += 0.012
+    _, ip = run(ref, sers, covs, 'kappa', F=2.5)
+    _, ib = run(ref, sers, covs, 'kappa', p={**P, 'kappaArbeitspixel': True}, F=2.5)
+    fp, fb = ip['serien'][3]['verworfenAnteil'], ib['serien'][3]['verworfenAnteil']
+    fo = max(x['verworfenAnteil'] for j, x in enumerate(ib['serien']) if j != 3)
+    check('8 Streulicht: Kasten verwirft es, je Pixel kaum', fp < 0.15 and fb > 0.35 and fo < 0.02 and ib['entscheidungKasten'] == 3,
+          f'je Pixel {100 * fp:.1f} %, Kasten {100 * fb:.1f} % (Hälfte des Bildes = 50 %), andere Serien max {100 * fo:.2f} %')
 
     print('alles OK' if ok else 'FEHLER')
     sys.exit(0 if ok else 1)

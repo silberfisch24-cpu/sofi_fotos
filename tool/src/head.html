@@ -145,6 +145,7 @@ a.dl{color:var(--accent)}
         <div id="serlist"></div>
         <div class="row"><button class="btn primary" id="sercalc" title="Alle Serien fusionieren und auf die Korona ausrichten">Serien berechnen</button></div>
         <div class="row"><label><input type="checkbox" id="seruse"> kombinieren</label><select id="sermode" aria-label="Korona-Kombination"><option value="mean" selected>Mittelwert</option><option value="median">Median</option><option value="kappa">Kappa-Sigma</option></select></div>
+        <div class="row"><label title="Nur Vollexport, nur Kappa-Sigma (Standard aus): Der Export entscheidet auf Kastenmitteln von etwa einem Arbeitspixel wie die Vorschau. Ohne den Schalter rauscht jedes Ausgabepixel stärker, flächiges Streulicht fällt weniger auf, und der Export verwirft davon deutlich weniger als die Vorschau zeigt (Serie 18: 37 % statt 74 %). Einzelne Ausreißerpixel fängt dann nur noch der Hot-Pixel-Filter."><input type="checkbox" id="kappaap"> Kappa im Export wie Vorschau</label></div>
         <p class="hint help">Jede Serie wird einzeln zu HDR fusioniert, dann auf die Korona ausgerichtet (Verschiebung und Drehung) und in Zone B gemittelt. Zone A (Rand, Protuberanzen) kommt aus der bearbeiteten Serie. Serien mit Streulicht (Diamantring) werden erkannt und nicht gemittelt.</p>
       </div>
     </div></details>
