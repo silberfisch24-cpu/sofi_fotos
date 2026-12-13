@@ -121,6 +121,9 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
   Serie, aus → an → aus bitgleich). Varianten `farbv_einheitlich_aus/_an` im Katalog.
 - Kappa im Export wie Vorschau (v2.30/Skript 1.15, Schalter `kappaArbeitspixel`, Standard aus): nur Vollexport;
   Test `python vollaufloesung/tests/kappa_test.py` (Fälle 7–8), Varianten `kappa_arbeitspixel_aus/_an`.
+- Historien-Vorschau (v2.31): Vorschau beim Überfahren in voller Arbeitsauflösung, deckungsgleich mit dem Hauptbild auch
+  im Zoom; Speicherbudget 768 MB (RAW halb ≈ 23 Vorschauen à 32 MB, sonst 30), ältere Schritte kursiv ohne Vorschau.
+  Test `node tests/tool_historie.js [tool/finsternis-fusion.html] [ALTE_HTML]` (mit alter HTML zusätzlich bitgleich-Prüfung).
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 
