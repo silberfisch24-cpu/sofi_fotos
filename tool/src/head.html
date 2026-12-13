@@ -179,6 +179,7 @@ a.dl{color:var(--accent)}
     <details class="pn" data-k="entwicklung" open><summary>Entwicklung</summary><div class="pb">
       <canvas id="histo" width="256" height="64" aria-label="Histogramm"></canvas><div id="histinfo"></div>
       <div class="row"><button class="btn" id="autoev">Auto-Belichtung</button><label title="Mondscheibe schwarz maskieren"><input type="checkbox" id="black" checked> Mond schwarz</label></div>
+      <div class="row"><label title="Lichter-Knie (v2.25): Tonkurve über Weiß fortsetzen und den hellsten Kanal oberhalb „Knie ab“ farbtonerhaltend bis „Knie Weißpunkt“ stauchen. Protuberanzen rot statt flach pink. Standard in neuen Sitzungen an; ältere JSON laden aus."><input type="checkbox" id="knie" checked> Lichter-Knie</label></div>
       <div id="sl-tone"></div>
       <div class="kv"><label for="filterart" title="Strukturfilter für die Korona, auf der linearen Fusion vor der Entwicklung, Ringe um die Sonnenmitte">Korona-Filter</label><select id="filterart"><option value="aus">aus</option><option value="nrgf">NRGF</option><option value="fnrgf" selected>FNRGF</option><option value="hochpass">Hochpass (Druckmüller)</option></select></div>
       <div id="sl-filter"></div>

@@ -534,9 +534,27 @@ def warp_series(mov, th, tx, ty, k, ccx, ccy, out, cov):
 
 
 # ---------------------------------------------------------------- Entwicklung
+@njit(inline='always', cache=True)
+def knie_kurve(m, k, w):
+    """Lichter-Knie auf den hellsten Kanal m (nach Tonkurve und Sättigung): m ≤ k unverändert, darüber
+    f = k + (m − k) / (1 + (m − k)/c) mit c = (1 − k)(w − k)/(w − 1). Damit f(k) = k, f'(k) = 1, f(w) = 1, f' > 0
+    (streng monoton, stetig differenzierbar); w = Weißpunkt in Einheiten der fortgesetzten Kurve (fest, nicht das
+    Bildmaximum -> unabhängig von Auflösung und Ausschnitt). Über w höchstens 1 (farbtonerhaltend begrenzt).
+    Gleiche Formel wie kneeCurve im Tool."""
+    if m <= k:
+        return m
+    c = (1.0 - k) * (w - k) / (w - 1.0)
+    f = k + (m - k) / (1.0 + (m - k) / c)
+    return f if f < 1.0 else 1.0
+
+
 @njit(parallel=True, cache=True)
-def tone(rgb, G, bp, ks, gam, sat, gl, ibw, scx, scy, cx, cy, R, feather, black, cphi, sphi, iq, out16, sky):
+def tone(rgb, G, bp, ks, gam, sat, gl, ibw, scx, scy, cx, cy, R, feather, black, cphi, sphi, iq, out16, sky,
+         knie=False, knie_k=0.9, knie_w=14.0):
     # sky: Himmel je Kanal (linear, Länge 3) vor der Verstärkung abziehen, wie toneRGB im Tool ab v2.13
+    # knie (Skript 1.11 / Tool 2.25, Standard aus): Tonkurve über Y = 1 hinaus fortsetzen (sonst flach weiß) und danach
+    # alle drei Kanäle mit demselben Faktor knie_kurve(m)/m stauchen, m = max(R, G, B) -> Farbton und Sättigung bleiben,
+    # unter knie_k unverändert. Aus: Rechenweg wie bis 1.10 (pixelgleich).
     H, W, _ = rgb.shape
     NL = 4096; ymax = 8.0
     lut = np.empty(NL + 2)
@@ -546,7 +564,7 @@ def tone(rgb, G, bp, ks, gam, sat, gl, ibw, scx, scy, cx, cy, R, feather, black,
         t = i / NL
         yv = ymax * t * t
         f = math.asinh(ks * yv) / a_s if ks > 0.001 else yv
-        f = min(max(f, 0.0), 1.0)
+        f = max(f, 0.0) if knie else min(max(f, 0.0), 1.0)
         lut[i] = f ** ig
     lut[NL + 1] = lut[NL]
     glN = gl.shape[0] - 1
@@ -569,7 +587,11 @@ def tone(rgb, G, bp, ks, gam, sat, gl, ibw, scx, scy, cx, cy, R, feather, black,
             if Yv > 0:
                 t = math.sqrt(Yv / ymax)
                 if t >= 1:
-                    f = lut[NL]
+                    if knie:   # über der LUT (Y > 8) direkt rechnen, wie toneTop im Tool
+                        fv = math.asinh(ks * Yv) / a_s if ks > 0.001 else Yv
+                        f = max(fv, 0.0) ** ig
+                    else:
+                        f = lut[NL]
                 else:
                     q = t * NL; i = int(q); u = q - i
                     f = lut[i] * (1 - u) + lut[i + 1] * u
@@ -581,6 +603,11 @@ def tone(rgb, G, bp, ks, gam, sat, gl, ibw, scx, scy, cx, cy, R, feather, black,
                     R2 = f * (max(r, 0.0) / Y0) ** sat; G2 = f * (max(g, 0.0) / Y0) ** sat; B2 = f * (max(bl, 0.0) / Y0) ** sat
             else:
                 R2 = f; G2 = f; B2 = f
+            if knie:
+                m = max(R2, G2, B2)
+                if m > knie_k:
+                    s_ = knie_kurve(m, knie_k, knie_w) / m
+                    R2 *= s_; G2 *= s_; B2 *= s_
             dx = x - cx
             if black and abs(dx) < R + 3 + feather and abs(dy) < R + 3 + feather:
                 m = sstep(m0, m1, moon_dist(x, y, cx, cy, cphi, sphi, iq))

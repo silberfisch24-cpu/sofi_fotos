@@ -179,6 +179,7 @@ a.dl{color:var(--accent)}
     <details class="pn" data-k="entwicklung" open><summary>Entwicklung</summary><div class="pb">
       <canvas id="histo" width="256" height="64" aria-label="Histogramm"></canvas><div id="histinfo"></div>
       <div class="row"><button class="btn" id="autoev">Auto-Belichtung</button><label title="Mondscheibe schwarz maskieren"><input type="checkbox" id="black" checked> Mond schwarz</label></div>
+      <div class="row"><label title="Lichter-Knie (v2.25): Tonkurve über Weiß fortsetzen und den hellsten Kanal oberhalb „Knie ab“ farbtonerhaltend bis „Knie Weißpunkt“ stauchen. Protuberanzen rot statt flach pink. Standard in neuen Sitzungen an; ältere JSON laden aus."><input type="checkbox" id="knie" checked> Lichter-Knie</label></div>
       <div id="sl-tone"></div>
       <div class="kv"><label for="filterart" title="Strukturfilter für die Korona, auf der linearen Fusion vor der Entwicklung, Ringe um die Sonnenmitte">Korona-Filter</label><select id="filterart"><option value="aus">aus</option><option value="nrgf">NRGF</option><option value="fnrgf" selected>FNRGF</option><option value="hochpass">Hochpass (Druckmüller)</option></select></div>
       <div id="sl-filter"></div>
@@ -1475,13 +1476,13 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.24';
+const VERSION='2.25';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
   moon:{cx:0,cy:0,r:100,q:1,phi:0,ok:false,src:''},sun:{dx:0,dy:0},hdr:null,prof:null,needAuto:false,msg:'',color:null,calib:null,
   side:{},series:[],cur:0,useSeries:false,perSeries:7,combMode:'mean',srcInfo:null,
-  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0.009,ks:4.5,gam:0.8,alpha:0.4,himmel:0.6,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true,filterArt:'fnrgf',filterStaerke:0.55,filterOrdnung:12,filterDetail:2,protSchutz:true,himmelVorFilter:false,serienKappa:3}};
+  p:{lo:0.004,hi:0.92,k:1,d0:0.08,d1:0.35,ev:0,bp:0.009,ks:4.5,gam:0.8,alpha:0.4,himmel:0.6,sat:1,search:24,alignMode:'all',meas:true,wbMode:'day',curve:'auto',objKorr:true,dispMessen:true,filterArt:'fnrgf',filterStaerke:0.55,filterOrdnung:12,filterDetail:2,protSchutz:true,himmelVorFilter:false,serienKappa:3,knie:true,knieK:0.9,knieW:14}};
 /* Entwicklungs-Standard ab v2.16 = Christians Einstellung vom 10.12.2026 (Serie 9380–9386); EV setzt beim Laden die Auto-Belichtung. */
 window.__S=S;
 const DEFP=JSON.parse(JSON.stringify(S.p));/* Standardwerte für das Handbuch */
@@ -2913,11 +2914,29 @@ function gainLUT(){
 }
 
 /* ---------- Entwicklung ---------- */
+/* Tonkurven-LUT über t = √(Y/8): asinh normiert, dann Gamma. Ohne Knie bei 1 begrenzt (über Y = 1 flach weiß, wie bis
+   v2.24); mit Knie (v2.25) über 1 hinaus fortgesetzt, damit Protuberanzen (Y bis ≈ 6) ihre Struktur behalten, bevor das
+   Knie sie unter 1 staucht. Gleich in kerne.tone. */
+/* Über Y = 8 (Ende der LUT): mit Knie die Kurve direkt rechnen (Protuberanzen erreichen bei geschütztem Filter Y ≈ 13),
+   ohne Knie wie bisher lut[NL]. */
+function toneTop(p,Y){const ks=p.ks,f=ks>0.001?Math.asinh(ks*Y)/Math.asinh(ks):Y;return Math.pow(Math.max(f,0),1/p.gam)}
+function toneLUT(p){
+  const ks=p.ks,ig=1/p.gam,NL=4096,ymax=8,lut=new Float32Array(NL+2),as=Math.asinh(ks),knie=!!p.knie;
+  for(let i=0;i<=NL;i++){const t=i/NL,y=ymax*t*t;let f=ks>0.001?Math.asinh(ks*y)/as:y;lut[i]=Math.pow(knie?Math.max(f,0):clamp(f,0,1),ig)}
+  lut[NL+1]=lut[NL];return lut;
+}
+/* Lichter-Knie (v2.25) auf den hellsten Kanal m nach Tonkurve und Sättigung: m ≤ k unverändert, darüber
+   f = k + (m − k)/(1 + (m − k)/c), c = (1 − k)(W − k)/(W − 1) → f(k) = k, f'(k) = 1, f(W) = 1, streng monoton.
+   W fest (nicht Bildmaximum) → Vorschau = Export. Über W höchstens 1. Alle Kanäle × f(m)/m: Farbton bleibt.
+   Gleiche Formel wie kerne.knie_kurve. */
+function kneeCurve(m,k,W){
+  if(m<=k)return m;
+  const c=(1-k)*(W-k)/(W-1),f=k+(m-k)/(1+(m-k)/c);
+  return f<1?f:1;
+}
 function toneRGB(rgb,w,h,sc,bits,opts={}){
-  const p=S.p,G=Math.pow(2,p.ev),bp=p.bp,ks=p.ks,ig=1/p.gam,sat=p.sat;
-  const NL=4096,ymax=8,lut=new Float32Array(NL+2),as=Math.asinh(ks);
-  for(let i=0;i<=NL;i++){const t=i/NL,y=ymax*t*t;let f=ks>0.001?Math.asinh(ks*y)/as:y;lut[i]=Math.pow(clamp(f,0,1),ig)}
-  lut[NL+1]=lut[NL];
+  const p=S.p,G=Math.pow(2,p.ev),bp=p.bp,sat=p.sat,knie=!!p.knie,kk=p.knieK,kw=p.knieW;
+  const NL=4096,ymax=8,lut=toneLUT(p);
   const gl=opts.noGain?null:gainLUT(),pr=S.prof,[skR,skG,skB]=skyRGB();
   const sn=sunC(),scx=sn.x/sc,scy=sn.y/sc;
   const cx=S.moon.cx/sc,cy=S.moon.cy/sc,R=S.moon.r/sc,black=$('#black').checked,m0=R-1/sc,m1=R,md=moonMetric(sc);
@@ -2932,13 +2951,14 @@ function toneRGB(rgb,w,h,sc,bits,opts={}){
       let r=(rgb[o]-skR)*gain,g=(rgb[o+1]-skG)*gain,bl=(rgb[o+2]-skB)*gain;
       let Y=0.2126*r+0.7152*g+0.0722*bl-bp;
       let f=0;
-      if(Y>0){const t=Math.sqrt(Y/ymax);if(t>=1)f=lut[NL];else{const q=t*NL,i=q|0,u=q-i;f=lut[i]*(1-u)+lut[i+1]*u}}
+      if(Y>0){const t=Math.sqrt(Y/ymax);if(t>=1)f=knie?toneTop(p,Y):lut[NL];else{const q=t*NL,i=q|0,u=q-i;f=lut[i]*(1-u)+lut[i+1]*u}}
       let R2,G2,B2;
       const Y0=Y+bp;
       if(Y0>1e-20){
         if(sat===1){R2=f*r/Y0;G2=f*g/Y0;B2=f*bl/Y0}
         else{R2=f*Math.pow(Math.max(r,0)/Y0,sat);G2=f*Math.pow(Math.max(g,0)/Y0,sat);B2=f*Math.pow(Math.max(bl,0)/Y0,sat)}
       }else{R2=G2=B2=f}
+      if(knie){const m=Math.max(R2,G2,B2);if(m>kk){const s_=kneeCurve(m,kk,kw)/m;R2*=s_;G2*=s_;B2*=s_}}
       if(black&&Math.abs(dx)<R+3&&Math.abs(dy)<R+3){const m=sstep(m0,m1,md(x,y));R2*=m;G2*=m;B2*=m}
       if(bits===8){const q=(y*w+x)*4;outA[q]=clamp(R2,0,1)*255;outA[q+1]=clamp(G2,0,1)*255;outA[q+2]=clamp(B2,0,1)*255;outA[q+3]=255}
       else{outA[o]=clamp(R2,0,1)*mx+0.5;outA[o+1]=clamp(G2,0,1)*mx+0.5;outA[o+2]=clamp(B2,0,1)*mx+0.5}
@@ -3540,7 +3560,8 @@ struct T{ W:u32,H:u32,glN:u32,black:u32,
   scx:f32,scy:f32,cx:f32,cy:f32,
   R:f32,m0:f32,cphi:f32,sphi:f32,
   iq:f32,useGain:u32,skyR:f32,skyG:f32,
-  skyB:f32,pad1:u32,pad2:u32,pad3:u32 };
+  skyB:f32,knie:u32,knieK:f32,knieW:f32,
+  ks:f32,ias:f32,ig:f32,pad1:u32 };
 @group(0) @binding(0) var<uniform> t:T;
 @group(0) @binding(1) var<storage,read> hdr:array<f32>;
 @group(0) @binding(2) var<storage,read> lut:array<f32>;
@@ -3555,10 +3576,11 @@ fn main(@builtin(global_invocation_id) g:vec3<u32>){
   let c=(vec3<f32>(hdr[o*3u],hdr[o*3u+1u],hdr[o*3u+2u])-vec3<f32>(t.skyR,t.skyG,t.skyB))*gain;
   let Y=0.2126*c.r+0.7152*c.g+0.0722*c.b-t.bp;
   var f=0.0;
-  if(Y>0.0){ let tt=sqrt(Y/8.0); if(tt>=1.0){f=lut[4096];} else { let q=tt*4096.0; let i=u32(q); let u=q-f32(i); f=lut[i]*(1.0-u)+lut[i+1u]*u; } }
+  if(Y>0.0){ let tt=sqrt(Y/8.0); if(tt>=1.0){ if(t.knie==1u){ var v=Y; if(t.ias>0.0){v=asinh(t.ks*Y)*t.ias;} f=pow(max(v,0.0),t.ig); } else {f=lut[4096];} } else { let q=tt*4096.0; let i=u32(q); let u=q-f32(i); f=lut[i]*(1.0-u)+lut[i+1u]*u; } }
   var o2=vec3<f32>(f);
   let Y0=Y+t.bp;
   if(Y0>1e-20){ if(t.sat==1.0){ o2=f*c/Y0; } else { o2=f*pow(max(c,vec3<f32>(0.0))/Y0,vec3<f32>(t.sat)); } }
+  if(t.knie==1u){ let m=max(o2.r,max(o2.g,o2.b)); let k=t.knieK; if(m>k){ let cc=(1.0-k)*(t.knieW-k)/(t.knieW-1.0); let fm=min(k+(m-k)/(1.0+(m-k)/cc),1.0); o2*=fm/m; } }
   if(t.black==1u){
     let dx=x-t.cx; let dy=y-t.cy;
     if(abs(dx)<t.R+3.0&&abs(dy)<t.R+3.0){ let u=dx*t.cphi+dy*t.sphi; let v=(-dx*t.sphi+dy*t.cphi)*t.iq; o2*=sstep(t.m0,t.R,sqrt(u*u+v*v)); }
@@ -3672,15 +3694,13 @@ async function gpuTone(hd){
   const dev=GPU.dev,w=hd.w,h=hd.h,P=w*h,sc=hd.s;
   gpuHdrBufs(P);
   if(GPU.hdrSrc!==hd.rgb){dev.queue.writeBuffer(GPU.hdrBuf,0,hd.rgb);GPU.hdrSrc=hd.rgb}
-  const p=S.p,ks=p.ks,ig=1/p.gam,NL=4096,ymax=8,lut=new Float32Array(NL+2),as=Math.asinh(ks);
-  for(let i=0;i<=NL;i++){const t=i/NL,y=ymax*t*t;let v=ks>0.001?Math.asinh(ks*y)/as:y;lut[i]=Math.pow(clamp(v,0,1),ig)}
-  lut[NL+1]=lut[NL];
+  const p=S.p,lut=toneLUT(p);
   const gl=gainLUT(),pr=S.prof,sn=sunC(),M=S.moon,q=M.q||1,ph=(M.phi||0)*Math.PI/180,R=M.r/sc;
-  const ab=new ArrayBuffer(96),u=new Uint32Array(ab),f=new Float32Array(ab);
+  const ab=new ArrayBuffer(112),u=new Uint32Array(ab),f=new Float32Array(ab);
   u[0]=w;u[1]=h;u[2]=gl?gl.length-1:0;u[3]=$('#black').checked?1:0;
   f[4]=Math.pow(2,p.ev);f[5]=p.bp;f[6]=p.sat;f[7]=pr?1/pr.bw:0;
-  f[8]=sn.x/sc;f[9]=sn.y/sc;f[10]=M.cx/sc;f[11]=M.cy/sc;f[12]=R;f[13]=R-1/sc;f[14]=Math.cos(ph);f[15]=Math.sin(ph);f[16]=1/q;u[17]=gl?1:0;{const sk=skyRGB();f[18]=sk[0];f[19]=sk[1];f[20]=sk[2]}
-  const ub=dev.createBuffer({size:96,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});dev.queue.writeBuffer(ub,0,ab);
+  f[8]=sn.x/sc;f[9]=sn.y/sc;f[10]=M.cx/sc;f[11]=M.cy/sc;f[12]=R;f[13]=R-1/sc;f[14]=Math.cos(ph);f[15]=Math.sin(ph);f[16]=1/q;u[17]=gl?1:0;{const sk=skyRGB();f[18]=sk[0];f[19]=sk[1];f[20]=sk[2]}u[21]=p.knie?1:0;f[22]=p.knieK;f[23]=p.knieW;f[24]=p.ks;f[25]=p.ks>0.001?1/Math.asinh(p.ks):0;f[26]=1/p.gam;
+  const ub=dev.createBuffer({size:112,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});dev.queue.writeBuffer(ub,0,ab);
   const lb=dev.createBuffer({size:lut.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});dev.queue.writeBuffer(lb,0,lut);
   let gb=GPU.dummy;if(gl){gb=dev.createBuffer({size:Math.max(16,gl.byteLength),usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});dev.queue.writeBuffer(gb,0,gl)}
   const ob=dev.createBuffer({size:P*4,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
@@ -3704,7 +3724,7 @@ const SPECS={
    {k:'sdx',l:'Sonnenmitte Δx',min:-30,max:30,fs:0.01,sun:'dx',u:'px',tone:1},{k:'sdy',l:'Sonnenmitte Δy',min:-30,max:30,fs:0.01,sun:'dy',u:'px',tone:1}],
  filter:[{k:'filterStaerke',l:'Filter-Stärke',min:0,max:1,fs:0.01,filt:1},{k:'filterOrdnung',l:'FNRGF-Ordnung',min:1,max:16,fs:1,filt:1},{k:'filterDetail',l:'Hochpass-Detail',min:0.5,max:4,fs:0.01,filt:1}],
  merge:[{k:'lo',l:'Schwarzschwelle',min:0.001,max:0.03,fs:0.01,m:100,u:'%'},{k:'hi',l:'Sättigungsgrenze',min:0.6,max:1,fs:0.01,m:100,u:'%'},{k:'k',l:'Gewicht lang',min:0,max:2,fs:0.01},{k:'d0',l:'Übergang ab',min:0,max:1.5,fs:0.005,u:'R'},{k:'d1',l:'Übergang bis',min:0.02,max:2,fs:0.005,u:'R'},{k:'serienKappa',l:'Kappa (Serien)',min:2,max:5,fs:0.1,u:'σ'}],
- tone:[{k:'ev',l:'Belichtung',min:-20,max:10,fs:0.01,u:'EV',tone:1},{k:'himmel',l:'Himmel abziehen',min:0,max:1.5,fs:0.01,tone:1},{k:'alpha',l:'Radialausgleich',min:0,max:1.5,fs:0.01,tone:1},{k:'ks',l:'Kompression',min:0.1,max:1000,fs:0.1,log:1,tone:1},{k:'gam',l:'Gamma',min:0.3,max:1.5,fs:0.01,tone:1},{k:'bp',l:'Schwarzpunkt',min:0,max:0.2,fs:0.0005,tone:1},{k:'sat',l:'Farbsättigung',min:0,max:2.5,fs:0.01,tone:1}]
+ tone:[{k:'ev',l:'Belichtung',min:-20,max:10,fs:0.01,u:'EV',tone:1},{k:'himmel',l:'Himmel abziehen',min:0,max:1.5,fs:0.01,tone:1},{k:'alpha',l:'Radialausgleich',min:0,max:1.5,fs:0.01,tone:1},{k:'ks',l:'Kompression',min:0.1,max:1000,fs:0.1,log:1,tone:1},{k:'gam',l:'Gamma',min:0.3,max:1.5,fs:0.01,tone:1},{k:'bp',l:'Schwarzpunkt',min:0,max:0.2,fs:0.0005,tone:1},{k:'sat',l:'Farbsättigung',min:0,max:2.5,fs:0.01,tone:1},{k:'knieK',l:'Knie ab',min:0.8,max:0.98,fs:0.01,tone:1,grenze:1},{k:'knieW',l:'Knie Weißpunkt',min:4,max:30,fs:0.1,tone:1,grenze:1}]
 };
 const sliders={};
 function buildSliders(){
@@ -3753,6 +3773,8 @@ const HELPP={
  ks:['Stärke der asinh-Kompression (Lichter weich, Schatten angehoben).','Größer = mehr Dynamik sichtbar, flacher. 5–50 typisch; 0,1 ≈ linear.'],
  gam:['Gamma nach der Kompression.','> 1 hellt Schatten auf, < 1 dunkelt sie ab (kann schwache Korona schwarz drücken). Bereich 0,3–1,5 (bis v2.16: 0,8–3), typisch 0,6–1.'],
  bp:['Schwarzpunkt nach dem Radialausgleich, in linearen Einheiten.','Schneidet alles darunter ab. Mit „Himmel abziehen“ meist 0–0,01; große Werte machen den Übergang zum Hintergrund hart.'],
+ knieK:['Lichter-Knie (Schalter „Lichter-Knie“): Einsatzpunkt im hellsten Kanal, darunter bleibt alles unverändert.','Darüber werden die drei Kanäle gemeinsam gestaucht (Farbton bleibt), bis zum Weißpunkt. 0,9 = Korona praktisch unverändert; kleiner = mehr Raum für Protuberanzen, hellt aber den hellen Koronarand etwas ab. Standard in neuen Sitzungen: an; ältere JSON: aus.'],
+ knieW:['Lichter-Knie: Wert des hellsten Kanals (fortgesetzte Tonkurve), der genau Weiß wird.','Fest, nicht das Bildmaximum: Vorschau = Export. Protuberanzen erreichen bei ks 7, γ 0,65, Sättigung 1,2 ≈ 7–13; darüber wird farbtonerhaltend begrenzt. Im PNG (8 Bit) liegen 0,9–1 auf ≈ 25 Stufen (Bänder möglich), zur Weiterbearbeitung TIFF 16 nehmen.'],
  sat:['Farbsättigung.','1 = gemessene Farbe, 0 = grau. Korona ist fast weiß, Protuberanzen rot.'],
  filterStaerke:['Anteil des Korona-Filters.','0 = aus, 1 = voll. NRGF/FNRGF wirken stark, 0,2–0,5 oft natürlicher.'],
  filterOrdnung:['FNRGF: höchste Fourier-Ordnung der Winkelabhängigkeit.','Größer = feinere Strahlen angepasst und hervorgehoben, aber mehr Rauschen. 6–10 typisch.'],
@@ -3903,6 +3925,7 @@ $('#zero').addEventListener('click',()=>{S.frames.forEach(f=>{f.dx=0;f.dy=0;f.di
 $('#fitmoon').addEventListener('click',async()=>{if(S.busy)return;status('Mond suchen …',true);await tick();fitMoon();setupGeoSliders();$('#alignmsg').textContent='';request('merge',1)});
 $('#ellipse').addEventListener('change',()=>$('#fitmoon').click());
 $('#protschutz').addEventListener('change',e=>{S.p.protSchutz=e.target.checked;if(S.p.filterArt!=='aus')request('filter',1);histWhenIdle('Protuberanzen schützen: '+(e.target.checked?'an':'aus'))});
+$('#knie').addEventListener('change',e=>{S.p.knie=e.target.checked;request('tone',1);histWhenIdle('Lichter-Knie: '+(e.target.checked?'an':'aus'))});
 $('#himmelvor').addEventListener('change',e=>{S.p.himmelVorFilter=e.target.checked;if(S.p.filterArt!=='aus')request('filter',1);histWhenIdle('Himmel vor dem Filter: '+(e.target.checked?'an':'aus'))});
 $('#protshow').addEventListener('change',()=>request('tone',1));
 $('#filterart').addEventListener('change',e=>{S.p.filterArt=e.target.value;request('filter',1);histWhenIdle('Korona-Filter: '+e.target.selectedOptions[0].textContent)});
@@ -4016,20 +4039,22 @@ function infoJSON(kind){
    geklemmt. Bildbezogenes (Mond, Sonnenmitte, Zonen, EV±) nur, wenn dieselben Bilder geladen sind; der Mond nur bei
    gleicher Arbeitsauflösung, sonst sucht das Tool ihn selbst. Objektivprofil/Farbversatz wirken beim Dekodieren:
    bei Abweichung wird die Serie über den Schalter neu gelesen. */
+/* Schalter, die in neuen Sitzungen an sind, aber in älteren JSON fehlen: dort aus laden (gleiches Bild wie beim Export) */
+const NEU_AUS={knie:false};
 function applyJSON(j,name){
   if(!j||typeof j.parameter!=='object')throw new Error('kein Tool-JSON (Feld „parameter“ fehlt)');
   const p=j.parameter,notes=[],fehlt=[];
   const alt={objKorr:S.p.objKorr,dispMessen:S.p.dispMessen,wbMode:S.p.wbMode};
-  for(const k of Object.keys(DEFP)){if(k in p)S.p[k]=p[k];else{S.p[k]=DEFP[k];fehlt.push(k)}}
+  for(const k of Object.keys(DEFP)){if(k in p)S.p[k]=p[k];else{S.p[k]=k in NEU_AUS?NEU_AUS[k]:DEFP[k];fehlt.push(k)}}
   for(const sp of Object.values(SPECS).flat()){
     if(sp.geo||sp.sun||!(sp.k in p))continue;const v=S.p[sp.k];
-    if(typeof v==='number'&&(v<sp.min||v>sp.max))notes.push(`${sp.l} ${v} außerhalb ${sp.min}–${sp.max}, übernommen`);
+    if(typeof v==='number'&&(v<sp.min||v>sp.max)){if(sp.grenze){S.p[sp.k]=clamp(v,sp.min,sp.max);notes.push(`${sp.l} ${v} außerhalb ${sp.min}–${sp.max}, auf ${S.p[sp.k]} begrenzt`)}else notes.push(`${sp.l} ${v} außerhalb ${sp.min}–${sp.max}, übernommen`)}
   }
   const an=j.ansicht||{};if('schwarzeMondscheibe' in an)$('#black').checked=!!an.schwarzeMondscheibe;if('abplattungErlaubt' in an)$('#ellipse').checked=!!an.abplattungErlaubt;
   S.json=j;j.__name=name;/* bleibt gemerkt: gilt auch für danach geladene Bilder (pipeline) */
   if(S.series.length>1&&Array.isArray(j.serien))S.series.forEach(s=>{const x=j.serien.find(q=>q.name===s.name);if(x)s.use=x.verwendet!==false});
   const bild=jsonBilder(j);
-  $('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
+  $('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#knie').checked=!!S.p.knie;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
   for(const [id,k] of [['#objkorr','objKorr'],['#dispkorr','dispMessen'],['#wbmode','wbMode']]){
     const v=S.p[k];if(v===alt[k])continue;const e=$(id);S.p[k]=alt[k];if(e.type==='checkbox')e.checked=!!v;else e.value=v;e.dispatchEvent(new Event('change'))}
   syncSliders();setupGeoSliders();renderTable();
@@ -4220,7 +4245,7 @@ function histRestore(j){
     sn.ser.forEach((u,k)=>{if(S.series[k])S.series[k].use=u});
     S.useSeries=sn.useSeries&&S.series.some(s=>s.res);
     if(sn.fr.length===S.frames.length)S.frames.forEach((f,k)=>{const a=sn.fr[k];if(f.dx!==a[4]||f.dy!==a[5])f.dirty=true;[f.t,f.evc,f.zoneA,f.zoneB,f.dx,f.dy,f.em]=a});
-    $('#black').checked=sn.black;$('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#ellipse').checked=sn.ell;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
+    $('#black').checked=sn.black;$('#filterart').value=S.p.filterArt;$('#protschutz').checked=S.p.protSchutz!==false;$('#himmelvor').checked=!!S.p.himmelVorFilter;$('#knie').checked=!!S.p.knie;$('#ellipse').checked=sn.ell;$('#meas').checked=S.p.meas;$('#alignmode').value=S.p.alignMode;
     $('#seruse').checked=S.useSeries;$('#sermode').value=S.combMode;
     syncSliders();setupGeoSliders();renderTable();renderSeries();
     H.i=j;S.msg='Historie: '+e.label;
