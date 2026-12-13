@@ -307,4 +307,8 @@ Listen mit Komma über die .bat in Anführungszeichen setzen (`--nur "a,b"`), so
 Neue Funktion einbauen: im Katalog eine Variante `X_aus` (Erwartung `gleich`: Aus-Zustand muss pixelgleich zur Basis sein)
 und `X_an` (Erwartung `anders`) anhängen. Ein altes JSON prüft man mit `"parameterDatei": "pfad.json"`. Ändert sich eine
 Variantendefinition oder das Basis-JSON, vergleicht das Skript diese Variante nicht mehr mit der Referenz, bis neu eingefroren wird.
+Hängt die Erwartung von der Basis ab, steht statt `erwartung` ein `gleichWenn`: eine Liste von Bedingungsgruppen
+(innen UND, außen ODER), z. B. `{"pfad": "ansicht.serienModus", "wert": "median"}` (Basis hat schon diesen Wert) oder
+`{"serienHoechstens": 2}` (Basis nutzt höchstens 2 Serien, dann ist Median = Kappa = Mittel). Trifft eine Gruppe zu,
+ist die Erwartung `gleich`, sonst `anders`.
 Der Vergleich Tool ↔ Skript (Vorschau = Export) läuft weiter über `tests/vergleich_tool.py`.

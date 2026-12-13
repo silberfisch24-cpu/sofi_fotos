@@ -44,7 +44,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 VOLL = os.path.join(HERE, 'finsternis_voll.py')
-VERSION = '1.1'
+VERSION = '1.2'
 
 # Ringe um die Mondmitte in Mondradien R für die Kennzahlen.
 # 1,00–1,05: Chromosphäre/Protuberanzen und innerster Rand, 1,05–1,3: innere Korona (dort wirken
@@ -111,6 +111,41 @@ def pfad_setzen(J, pfad, wert, plus=False):
         d[k] = d[k] + wert
     else:
         d[k] = wert
+
+
+def pfad_lesen(J, pfad):
+    d = J
+    for t in pfad.split('.'):
+        try:
+            d = d[int(t)] if isinstance(d, list) else d.get(t)
+        except (ValueError, IndexError, AttributeError):
+            return None
+        if d is None:
+            return None
+    return d
+
+
+def serien_verwendet(J):
+    """Zahl der Serien, die das Skript mit „--serien json“ mittelt (bearbeitete + verwendete weitere)."""
+    ser = J.get('serien') or []
+    if not ser or not (J.get('ansicht') or {}).get('serienKombiniert'):
+        return 1
+    return sum(1 for s in ser if s.get('bearbeitet') or s.get('verwendet'))
+
+
+def erwartung(v, basis):
+    """„erwartung“ fest oder „gleichWenn“: Liste von Alternativen (ODER), jede eine Liste von Bedingungen (UND)
+    über das Basis-JSON: {"pfad": "ansicht.serienModus", "wert": "mean"} oder {"serienHoechstens": 2}.
+    Trifft eine Alternative zu: „gleich“, sonst „anders“. So passt der Katalog zu Basis-JSONs mit 2 oder 18 Serien."""
+    if 'gleichWenn' not in v:
+        return v.get('erwartung')
+    def gilt(b):
+        if 'pfad' in b:
+            return pfad_lesen(basis, b['pfad']) == b.get('wert')
+        if 'serienHoechstens' in b:
+            return serien_verwendet(basis) <= b['serienHoechstens']
+        raise ValueError(f'unbekannte Bedingung {b}')
+    return 'gleich' if any(all(gilt(b) for b in alt) for alt in v['gleichWenn']) else 'anders'
 
 
 def variante_json(basis, v, katalog_dir):
@@ -385,6 +420,7 @@ def main():
         vdir = os.path.join(lauf, name)
         os.makedirs(vdir)
         log(f'\n[{nr + 1}/{len(varianten)}] {name}: {v.get("beschreibung", "")}')
+        v = {**v, 'erwartung': erwartung(v, basis)}
         e = {'name': name, 'beschreibung': v.get('beschreibung', ''), 'erwartungBasis': v.get('erwartung'),
              'definition': definition_hash(v, basis_hash)}
         try:
