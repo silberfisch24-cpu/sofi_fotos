@@ -148,6 +148,10 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
 - Tempo Schritt E (v2.38, bitgleich): Korona-Filter NRGF/FNRGF: die Ring-Statistik bleibt im Hauptthread (Summen in fester
   Reihenfolge), m und s je Pixel (2K Winkelfunktionen je Pixel) rechnet der Pool bandweise. Hochpass unverändert.
   tool_fusion_pool.js prüft NRGF, FNRGF 12 und 28 gegen den Hauptthread.
+- FNRGF am Bildrand (v2.39/Skript 1.17): Ringe unter 60 % Sektor-Abdeckung außerhalb des letzten Rings mit Fourier-Fit
+  übernehmen dessen Form, nur die Ordnung 0 wird an die vorhandenen Sektoren angepasst. Vorher galt dort der Mittelwert
+  der vorhandenen Sektoren, m sprang (Kreisbogen ≈ 6,75 R, 0,26/255, mit Tiefenkurve sichtbar). Innerhalb davon bitgleich
+  (s̄ weiter aus der alten Ganz-Ring-Streuung). Prüfung: `tests/tool_korona.js` + `korona_vergleich.py`.
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 

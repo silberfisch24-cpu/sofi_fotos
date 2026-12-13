@@ -23,7 +23,9 @@ Positionswinkel ab: je Ring 64 Sektoren, Sektor-Mittel und -Streuung, darauf ein
 Ordnung k anschließend gedämpft (k ≤ K/2 voll, darüber Kosinus-Abfall 0,5·(1 + cos(π(k − K/2)/(K/2 + 1)))). In Ringen, die das Bild nur teilweise abdeckt (Bildecken), wird
 die Winkelabhängigkeit ausgeblendet: unter 60 % gültiger Sektoren nur der Mittelwert (Ordnung 0), zwischen 60 und
 90 % werden die Ordnungen ≥ 1 linear eingeblendet. Eine Fourier-Reihe auf einem Teilbogen schwingt sonst außerhalb
-der Daten auf, und ein harter Wechsel der Ordnung wäre als Kreisbogen im Bild zu sehen.
+der Daten auf, und ein harter Wechsel der Ordnung wäre als Kreisbogen im Bild zu sehen. Ringe unter 60 % außerhalb des
+letzten Rings mit Fit (rechter Bildrand ab ≈ 6,5 R) übernehmen dessen Form, nur die Ordnung 0 wird an die vorhandenen
+Sektoren angepasst (siehe _aussen, ab Skript 1.17 / Tool v2.39), damit m dort stetig weiterläuft.
 Das gilt nur für Ringe außerhalb des ersten voll abgedeckten Rings. Ringe innerhalb davon (vom Mond angeschnitten) bekommen
 keine eigenen Werte, m und s werden vom ersten vollen Ring nach innen fortgesetzt (siehe _innen, ab Skript 1.7 / Tool v2.20).
 
@@ -159,6 +161,19 @@ def _innen(sn):
     return int(voll[0]) if len(voll) else 0
 
 
+def _aussen(c, dmp, Xo, w, y):
+    """Koeffizienten eines Rings unter ABDECKUNG[0] außerhalb des letzten Rings mit Fourier-Fit (Bildrand schneidet ab).
+    c sind die ungedämpften Koeffizienten jenes Rings, dmp seine Dämpfung. Die Ordnungen ≥ 1 werden unverändert
+    fortgesetzt (gedämpft wie dort), die Ordnung 0 wird bei fester Form an die vorhandenen Sektoren angepasst:
+    c0 = Σ w (y − Σ_k≥1 c_k X_k) / Σ w. Am letzten Ring mit Fit ist das genau dessen c0 (Normalgleichung der Ordnung 0,
+    die keinen Strafterm hat), der Übergang ist also stetig. Bis v2.38 / Skript 1.16 galt hier nur der Mittelwert der
+    vorhandenen Sektoren: ihm fehlte die (an 20261213-120832 hellere) abgeschnittene Seite, m sprang um den Anteil der
+    Winkelabhängigkeit, der sonst über c0 extrapoliert war, und die Tiefenkurve zeigte einen Kreisbogen bei ≈ 6,75 R."""
+    out = c * dmp
+    out[0] = float(np.sum(w * (y - Xo[:, 1:] @ c[1:])) / np.sum(w))
+    return out
+
+
 def _nrgf(L, V, r, th, R, art, K):
     """m(r,θ), s(r,θ) als Felder und m̄, s̄ (siehe Modulkopf)."""
     dr = R / 100.0
@@ -184,6 +199,7 @@ def _nrgf(L, V, r, th, R, art, K):
     CM = np.full((nb, ncoef), np.nan)
     CS = np.full((nb, ncoef), np.nan)
     CM[:, 0], CS[:, 0] = m0, sd0
+    fort = np.zeros(nb, bool)   # Ringe, deren Koeffizienten _aussen fortsetzt
     if K:
         ss1 = np.bincount(key, Lv, nb * A).reshape(nb, A)
         ss2 = np.bincount(key, Lv * Lv, nb * A).reshape(nb, A)
@@ -197,24 +213,35 @@ def _nrgf(L, V, r, th, R, art, K):
         for k in range(1, K + 1):
             damp[2 * k - 1:2 * k + 1] = daempfung(k, K)
             ridge[2 * k - 1:2 * k + 1] = RIDGE * k * k
+        letzt = None   # (ungedämpfte Koeffizienten m, s; Dämpfung) des letzten Rings mit Fourier-Fit
         for i in range(innen, nb):
             ok = sn[i] >= 3
             cov = ok.sum() / A
-            if cov < ABDECKUNG[0]:
-                continue
-            fac = min(1.0, (cov - ABDECKUNG[0]) / (ABDECKUNG[1] - ABDECKUNG[0]))
             w = sn[i, ok]
             mu = ss1[i, ok] / w
             sg = np.sqrt(np.maximum(ss2[i, ok] / w - mu * mu, 0))
             Xo = X[ok]
+            if cov < ABDECKUNG[0]:
+                if letzt is not None and len(w):
+                    # Außen (Bildrand): Form des letzten Rings mit Fit fortsetzen, nur Ordnung 0 neu (siehe _aussen)
+                    CM[i] = _aussen(letzt[0], letzt[2], Xo, w, mu)
+                    CS[i] = _aussen(letzt[1], letzt[2], Xo, w, sg)
+                    fort[i] = True
+                continue
+            fac = min(1.0, (cov - ABDECKUNG[0]) / (ABDECKUNG[1] - ABDECKUNG[0]))
             Nm = (Xo * w[:, None]).T @ Xo + np.diag(ridge * w.sum())
             dmp = damp * np.where(np.arange(ncoef) > 0, fac, 1.0)
-            CM[i] = np.linalg.solve(Nm, (Xo * w[:, None]).T @ mu) * dmp
-            CS[i] = np.linalg.solve(Nm, (Xo * w[:, None]).T @ sg) * dmp
-        # Ringe ohne Fourier-Fit: nur Ordnung 0
+            cm = np.linalg.solve(Nm, (Xo * w[:, None]).T @ mu)
+            cs = np.linalg.solve(Nm, (Xo * w[:, None]).T @ sg)
+            CM[i], CS[i] = cm * dmp, cs * dmp
+            letzt = (cm, cs, dmp)
+        # Ringe ohne Fourier-Fit (unter 60 % ohne Ring mit Fit davor): nur Ordnung 0
         miss = ~np.isfinite(CM[:, 1]) & np.isfinite(m0)
         CM[miss, 1:] = 0
         CS[miss, 1:] = 0
+    # s̄ wie bis Skript 1.16 aus der Ganz-Ring-Streuung der fortgesetzten Ringe, damit das Bild innerhalb des Bildrands
+    # bitgleich bleibt (s̄ ist ein Median über alle Ringe ab 1,1 R und wirkt auf jedes Pixel)
+    cs0 = _glaetten(np.where(fort, sd0, CS[:, 0]))
     for k in range(ncoef):
         cm, cs = _glaetten(CM[:, k]), _glaetten(CS[:, k])
         if cm is None:
@@ -239,7 +266,7 @@ def _nrgf(L, V, r, th, R, art, K):
     a0 = int(qa)
     mbar = CM[a0, 0] * (1 - (qa - a0)) + CM[min(a0 + 1, nb - 1), 0] * (qa - a0)
     have = np.isfinite(sd0) & (np.arange(nb) * dr >= 1.1 * R)
-    sbar = _median(CS[have, 0]) if have.any() else _median(CS[:, 0])
+    sbar = _median(cs0[have]) if have.any() else _median(cs0)
     return m, s, float(mbar), sbar
 
 

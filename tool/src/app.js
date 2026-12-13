@@ -4,7 +4,7 @@ const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const sstep=(a,b,x)=>{if(x<=a)return 0;if(x>=b)return 1;const t=(x-a)/(b-a);return t*t*(3-2*t)};
 const tick=()=>new Promise(r=>setTimeout(r,0));
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VERSION='2.38';
+const VERSION='2.39';
 const ST=5;/* Kanäle je ausgerichtetem Pixel: R,G,B,Gewicht,Rohsättigung */
 
 const S={frames:[],W:0,H:0,work:1400,ref:0,viewFrame:0,view:'result',zoom:'fit',pick:false,demo:false,busy:false,
@@ -616,27 +616,45 @@ function kfNRGFKoeff(L,V,rr,th,w,h,R,K){
   for(let b=innen;b<nb;b++)if(n[b]>=12){m0[b]=s1[b]/n[b];sd0[b]=Math.sqrt(Math.max(s2[b]/n[b]-m0[b]*m0[b],0))}
   const nc=2*K+1,CM=Array.from({length:nc},()=>new Float64Array(nb).fill(NaN)),CS=Array.from({length:nc},()=>new Float64Array(nb).fill(NaN));
   CM[0].set(m0);CS[0].set(sd0);
+  const fort=new Uint8Array(nb);/* Ringe, deren Koeffizienten außen fortgesetzt werden (s. u.) */
   if(K>0){
     const X=[];for(let j=0;j<A;j++){const t=-Math.PI+(j+0.5)*2*Math.PI/A,row=[1];for(let k=1;k<=K;k++)row.push(Math.cos(k*t),Math.sin(k*t));X.push(row)}
     const dk=k=>k<=K/2?1:0.5*(1+Math.cos(Math.PI*(k-K/2)/(K/2+1)));/* untere Hälfte voll, obere Kosinus-Abfall */
     const damp=[1],ridge=[0];for(let k=1;k<=K;k++){damp.push(dk(k),dk(k));ridge.push(KF.RIDGE*k*k,KF.RIDGE*k*k)}
+    /* Ringe unter KF.ABD[0] außerhalb des letzten Rings mit Fit (Bildrand schneidet ab): Ordnungen ≥ 1 von dort unverändert
+       fortsetzen (gedämpft wie dort), Ordnung 0 bei fester Form an die vorhandenen Sektoren anpassen:
+       c0 = Σ w (y − Σ_k≥1 c_k X_k) / Σ w mit den ungedämpften c_k. Am letzten Ring mit Fit ist das genau dessen c0
+       (Normalgleichung der Ordnung 0 ohne Strafterm), der Übergang also stetig. Bis v2.38 galt hier nur der Mittelwert
+       der vorhandenen Sektoren; ihm fehlte die abgeschnittene (an 20261213-120832 hellere) Seite, m sprang, und mit
+       Tiefenkurve war ein Kreisbogen bei ≈ 6,75 R zu sehen. Gleich wie _aussen in korona_filter.py. */
+    let letzt=null;
+    const aussen=(c,d,js,b,ys)=>{let sw=0,sy=0;for(let t=0;t<js.length;t++){const j=js[t],wj=sn[b*A+j],x=X[j];let f=ys[t];for(let a=1;a<nc;a++)f-=c[a]*x[a];sw+=wj;sy+=wj*f}
+      const o=c.map((v,a)=>v*d[a]);o[0]=sy/sw;return o};
     for(let b=innen;b<nb;b++){
       const js=[];for(let j=0;j<A;j++)if(sn[b*A+j]>=3)js.push(j);
       const cov=js.length/A;
-      if(cov<KF.ABD[0]){if(isFinite(m0[b]))for(let c=1;c<nc;c++){CM[c][b]=0;CS[c][b]=0}continue}
+      if(cov<KF.ABD[0]){
+        if(letzt&&js.length){const ym=[],ys=[];for(const j of js){const k=b*A+j,wj=sn[k],mu=q1[k]/wj;ym.push(mu);ys.push(Math.sqrt(Math.max(q2[k]/wj-mu*mu,0)))}
+          const om=aussen(letzt.cm,letzt.d,js,b,ym),os=aussen(letzt.cs,letzt.d,js,b,ys);for(let c=0;c<nc;c++){CM[c][b]=om[c];CS[c][b]=os[c]}fort[b]=1}
+        else if(isFinite(m0[b]))for(let c=1;c<nc;c++){CM[c][b]=0;CS[c][b]=0}
+        continue}
       const fac=Math.min(1,(cov-KF.ABD[0])/(KF.ABD[1]-KF.ABD[0]));/* Ordnungen ≥ 1 bei Teilabdeckung einblenden */
       let W=0;const N=Array.from({length:nc},()=>new Float64Array(nc)),bm=new Float64Array(nc),bs=new Float64Array(nc);
       for(const j of js){const k=b*A+j,wj=sn[k],mu=q1[k]/wj,sg=Math.sqrt(Math.max(q2[k]/wj-mu*mu,0)),x=X[j];W+=wj;
         for(let a=0;a<nc;a++){const wa=wj*x[a];bm[a]+=wa*mu;bs[a]+=wa*sg;for(let c=0;c<nc;c++)N[a][c]+=wa*x[c]}}
       for(let a=0;a<nc;a++)N[a][a]+=ridge[a]*W;
       const cm=kfSolve(N.map(r=>Array.from(r)),Array.from(bm)),cs=kfSolve(N.map(r=>Array.from(r)),Array.from(bs));
-      if(!cm||!cs)continue;for(let c=0;c<nc;c++){const d=damp[c]*(c>0?fac:1);CM[c][b]=cm[c]*d;CS[c][b]=cs[c]*d}
+      if(!cm||!cs)continue;const d=damp.map((v,c)=>v*(c>0?fac:1));for(let c=0;c<nc;c++){CM[c][b]=cm[c]*d[c];CS[c][b]=cs[c]*d[c]}
+      letzt={cm,cs,d};
     }
   }
+  /* s̄ wie bis v2.38 aus der Ganz-Ring-Streuung der fortgesetzten Ringe, damit das Bild innerhalb des Bildrands bitgleich
+     bleibt (s̄ ist ein Median über alle Ringe ab 1,1 R und wirkt auf jedes Pixel) */
+  const cs0=kfSmooth(CS[0].map((v,b)=>fort[b]?sd0[b]:v));if(!cs0)return null;
   for(let c=0;c<nc;c++){const a=kfSmooth(CM[c]),s=kfSmooth(CS[c]);if(!a||!s)return null;CM[c]=a;CS[c]=s}
   const qa=Math.min(nb-1,Math.max(0,1.25*R/dr-0.5)),a0=qa|0,mbar=CM[0][a0]*(1-(qa-a0))+CM[0][Math.min(a0+1,nb-1)]*(qa-a0);
-  const sv=[];for(let b=0;b<nb;b++)if(isFinite(sd0[b])&&b*dr>=1.1*R)sv.push(CS[0][b]);
-  if(!sv.length)for(let b=0;b<nb;b++)sv.push(CS[0][b]);sv.sort((p,q)=>p-q);
+  const sv=[];for(let b=0;b<nb;b++)if(isFinite(sd0[b])&&b*dr>=1.1*R)sv.push(cs0[b]);
+  if(!sv.length)for(let b=0;b<nb;b++)sv.push(cs0[b]);sv.sort((p,q)=>p-q);
   return {CM,CS,nb,dr,K,mbar,sbar:sv[sv.length>>1]};
 }
 /* m und s je Pixel aus den geglätteten Ring-Koeffizienten (Pixel i0…i1); reine Funktion, läuft auch bandweise im Pool (v2.38).

@@ -220,6 +220,9 @@ Einzelheiten:
 - FNRGF: Strafterm 10⁻³·k²·Σw je Ordnung, obere Hälfte der Ordnungen mit Kosinus gedämpft. In Ringen, die das Bild
   nur teilweise abdeckt (Ecken), wird die Winkelabhängigkeit zwischen 90 % und 60 % gültiger Sektoren ausgeblendet.
   Ohne das schwingt die Reihe auf dem Teilbogen auf; ein harter Wechsel war als Kreisbogen im Bild zu sehen.
+  Unter 60 % (rechter Bildrand ab ≈ 6,5 R) übernimmt ein Ring die Form des letzten Rings mit Fit, nur die Ordnung 0
+  wird an die vorhandenen Sektoren angepasst (ab 1.17). Bis 1.16 galt dort nur deren Mittelwert; ihm fehlte die
+  abgeschnittene, hellere Seite, und m sprang (Kreisbogen ≈ 6,75 R).
 - Hochpass: Die Normierung gleicht Kontraste an. Schwache Strahlen werden relativ zu starken deutlicher, eine einzelne
   starke Struktur wird dagegen auf ihr Umfeld heruntergeregelt. Den großräumigen Abfall behält er; den gleicht wie
   bisher der Radialausgleich der Entwicklung aus.
