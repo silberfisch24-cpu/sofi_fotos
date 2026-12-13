@@ -136,6 +136,10 @@ Profilstützstellen linear interpoliert; vorher war sie stufig, was in voller Au
   alten Fassungen v2.33 mit den neuen bitweise und misst die Zeiten). Plan: `plaene/beschleunigung_raw_halb.md` (Projektordner).
 - Tempo Schritt B (v2.35, bitgleich): Hot-Pixel, Verkleinern, Vignettierung und die Farbversatz-Abtastung laufen im
   Worker-Pool parallel (Pool = Threads − 2, höchstens 12). tool_tempo.js prüft Pool gegen Hauptthread bitweise.
+- Tempo Schritt C (v2.36, bitgleich): RAW-Pixel nativ über serve.py (rawpy, dieselbe LibRaw), wenn beim Vollexport ein
+  RAW-Ordner eingetragen ist; der Server liest die Dateien selbst (Name, Größe, Änderungszeit müssen passen), Metadaten
+  weiter aus LibRaw-WASM. Die erste Datei je Sitzung wird mit WASM bitweise verglichen, bei Abweichung gilt WASM.
+  Ohne rawpy, ohne Ordner oder per Doppelklick geöffnet: wie bisher WASM. tool_tempo.js vergleicht alle Dateien.
 - RAW-Dekodierung gegen LibRaw/rawpy: `python tests/raw_linear_check.py <RAW-Datei>` (braucht
   `pip install rawpy numpy` und Node mit Playwright). Erlaubt ist höchstens 1 Digit Abweichung.
 
